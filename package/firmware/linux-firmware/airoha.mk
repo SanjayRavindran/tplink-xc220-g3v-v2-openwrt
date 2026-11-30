@@ -1,4 +1,4 @@
-Package/airoha-en8811h-firmware = $(call Package/firmware-default,Airoha EN8811H 2.5G Ethernet PHY firmware)
+Package/airoha-en8811h-firmware = $(call Package/firmware-default,Airoha EN8811H 2.5G Ethernet PHY firmware,,LICENSE.airoha)
 define Package/airoha-en8811h-firmware/install
 	$(INSTALL_DIR) $(1)/lib/firmware/airoha
 	$(CP) \
@@ -17,8 +17,8 @@ endef
 $(eval $(call BuildPackage,airoha-en8811h-firmware))
 
 
-Package/airoha-en7581-npu-firmware = $(call Package/firmware-default,Airoha EN7581+MT7992 NPU firmware)
-define Package/airoha-en7581-npu-firmware/install
+Package/airoha-an7581-npu-firmware = $(call Package/firmware-default,Airoha AN7581+MT7992 NPU firmware,,LICENSE.airoha)
+define Package/airoha-an7581-npu-firmware/install
 	$(INSTALL_DIR) $(1)/lib/firmware/airoha
 	$(CP) \
 		$(PKG_BUILD_DIR)/airoha/en7581_npu_data.bin \
@@ -26,10 +26,10 @@ define Package/airoha-en7581-npu-firmware/install
 		$(1)/lib/firmware/airoha
 endef
 
-$(eval $(call BuildPackage,airoha-en7581-npu-firmware))
+$(eval $(call BuildPackage,airoha-an7581-npu-firmware))
 
 
-Package/airoha-en7581-mt7996-npu-firmware = $(call Package/firmware-default,Airoha EN7581+MT7996 NPU firmware)
+Package/airoha-en7581-mt7996-npu-firmware = $(call Package/firmware-default,Airoha EN7581+MT7996 NPU firmware,,LICENSE.airoha)
 define Package/airoha-en7581-mt7996-npu-firmware/install
 	$(INSTALL_DIR) $(1)/lib/firmware/airoha
 	$(CP) \
@@ -41,7 +41,7 @@ endef
 $(eval $(call BuildPackage,airoha-en7581-mt7996-npu-firmware))
 
 
-Package/airoha-an7583-npu-firmware = $(call Package/firmware-default,Airoha AN7583 NPU firmware)
+Package/airoha-an7583-npu-firmware = $(call Package/firmware-default,Airoha AN7583 NPU firmware,,LICENSE.airoha)
 define Package/airoha-an7583-npu-firmware/install
 	$(INSTALL_DIR) $(1)/lib/firmware/airoha
 	$(CP) \
