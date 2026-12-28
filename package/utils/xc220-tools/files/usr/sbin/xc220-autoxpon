@@ -1,0 +1,128 @@
+#!/bin/sh
+# Auto GPON <-> EPON dwell-timer prober for TP-Link XC220-G3v v2.
+# Runs only when the active /etc/config/xc220_isp profile has xpon_mode='auto'.
+
+STATE_FILE="/var/run/xc220-autoxpon.json"
+SYS_XPON="/sys/class/xpon/xpon0"
+
+read_line() {
+	[ -r "$1" ] && head -n 1 "$1" 2>/dev/null | tr -d '\r' || echo ""
+}
+
+write_state() {
+	local st="$1" mode="$2" dwell="$3" elapsed="$4" switches="$5" los="$6" sd="$7" reg="$8"
+	local tmp="${STATE_FILE}.tmp.$$"
+	printf '{"enabled":true,"state":"%s","mode":"%s","dwell_sec":%d,"elapsed_sec":%d,"switches":%d,"los":%d,"signal_detect":%d,"registration":"%s","updated_at":%d}\n' \
+		"$st" "$mode" "$dwell" "$elapsed" "$switches" "$los" "$sd" "$reg" "$(date +%s)" > "$tmp"
+	mv "$tmp" "$STATE_FILE"
+}
+
+find_xpon_sec() {
+	local sec
+	sec=$(uci -q show xpon | sed -n 's/^xpon\.\([^.=]*\)=pon-device$/\1/p' | head -n 1)
+	echo "${sec:-airoha_1g}"
+}
+
+detect_mode() {
+	local m
+	m=$(read_line "${SYS_XPON}/mode")
+	case "$m" in
+		*epon*) echo "epon" ;;
+		*gpon*) echo "gpon" ;;
+		*) uci -q get "xpon.$(find_xpon_sec).mode" || echo "gpon" ;;
+	esac
+}
+
+is_registered() {
+	local mode="$1" reg="$2"
+	case "$reg" in
+		*operational*|*registered*|*O5*) return 0 ;;
+	esac
+	if [ "$mode" = "gpon" ]; then
+		local ploam
+		ploam=$(read_line "${SYS_XPON}/itu/ploam")
+		case "$ploam" in
+			*"state=O5"*) return 0 ;;
+		esac
+	else
+		local oam
+		oam=$(read_line "${SYS_XPON}/oam/oam_status")
+		case "$oam" in
+			*"active=1"*) return 0 ;;
+		esac
+	fi
+	return 1
+}
+
+switch_mode() {
+	local new_mode="$1"
+	local xsec
+	xsec=$(find_xpon_sec)
+	# Tear down pon0.* VLAN subinterfaces first to avoid EBUSY on mode switch
+	for dev in /sys/class/net/pon0.*; do
+		[ -e "$dev" ] || continue
+		ip link set "$(basename "$dev")" down 2>/dev/null || true
+		ip link del "$(basename "$dev")" 2>/dev/null || true
+	done
+	uci set "xpon.${xsec}.mode=${new_mode}"
+	if [ "$new_mode" = "gpon" ]; then
+		uci set "xpon.${xsec}.ctc_extension=0"
+	fi
+	uci commit xpon
+	ubus call xpon.agent apply '{}' >/dev/null 2>&1 || true
+	ip link set pon0 up 2>/dev/null || true
+	logger -t xc220-autoxpon "switched xPON mode to ${new_mode}"
+}
+
+active=$(uci -q get xc220_isp.globals.active_profile || echo "")
+[ -n "$active" ] || { rm -f "$STATE_FILE"; exit 0; }
+pmode=$(uci -q get "xc220_isp.${active}.xpon_mode" || echo "gpon")
+[ "$pmode" = "auto" ] || { rm -f "$STATE_FILE"; exit 0; }
+
+dwell=$(uci -q get "xc220_isp.${active}.auto_dwell_sec" || echo "25")
+case "$dwell" in ''|*[!0-9]*) dwell=25 ;; esac
+[ "$dwell" -lt 10 ] && dwell=10
+[ "$dwell" -gt 120 ] && dwell=120
+
+elapsed=0
+switches=0
+trap 'rm -f "$STATE_FILE"; exit 0' INT TERM
+
+while true; do
+	# Re-check active profile so disabling auto mode stops cleanly
+	active=$(uci -q get xc220_isp.globals.active_profile || echo "")
+	[ -n "$active" ] || { rm -f "$STATE_FILE"; exit 0; }
+	pmode=$(uci -q get "xc220_isp.${active}.xpon_mode" || echo "gpon")
+	[ "$pmode" = "auto" ] || { rm -f "$STATE_FILE"; exit 0; }
+
+	mode=$(detect_mode)
+	los=$(read_line "${SYS_XPON}/state/los")
+	sd=$(read_line "${SYS_XPON}/state/signal_detect")
+	reg=$(read_line "${SYS_XPON}/state/registration")
+	case "$los" in ''|*[!0-9]*) los=1 ;; esac
+	case "$sd" in ''|*[!0-9]*) sd=0 ;; esac
+	reg=$(printf '%s' "$reg" | tr -d '"\\')
+
+	if [ "$los" -eq 1 ]; then
+		elapsed=0
+		write_state "no_signal" "$mode" "$dwell" "$elapsed" "$switches" "$los" "$sd" "$reg"
+	elif is_registered "$mode" "$reg"; then
+		elapsed=0
+		write_state "locked" "$mode" "$dwell" "$elapsed" "$switches" "$los" "$sd" "$reg"
+	else
+		elapsed=$((elapsed + 3))
+		write_state "probing" "$mode" "$dwell" "$elapsed" "$switches" "$los" "$sd" "$reg"
+		if [ "$elapsed" -ge "$dwell" ]; then
+			if [ "$mode" = "gpon" ]; then
+				next_mode="epon"
+			else
+				next_mode="gpon"
+			fi
+			switch_mode "$next_mode"
+			switches=$((switches + 1))
+			elapsed=0
+			write_state "probing" "$next_mode" "$dwell" "$elapsed" "$switches" "$los" "$sd" "switching"
+		fi
+	fi
+	sleep 3
+done

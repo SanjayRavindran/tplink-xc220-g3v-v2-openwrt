@@ -14,7 +14,7 @@ set_irq_cpu() {
 
 start() {
 	config_load xc220_hw
-	local boost irq_bal hw_offload pkt_steer changed=0
+	local boost irq_bal hw_offload pkt_steer
 	config_get_bool boost soc cpu_boost 1
 	config_get_bool irq_bal soc irq_balance 1
 	config_get_bool hw_offload soc hw_flow_offload 1
@@ -65,12 +65,19 @@ start() {
 		if [ "$ps" != "$pkt_steer" ]; then
 			uci set network.globals.packet_steering="$pkt_steer"
 			uci commit network
-			changed=1
 		fi
 		if [ -x /etc/init.d/packet_steering ]; then
 			/etc/init.d/packet_steering reload >/dev/null 2>&1 || true
 		fi
 	fi
+
+	# 4. Enable bridge IGMP snooping on br-lan
+	if [ -w /sys/class/net/br-lan/bridge/multicast_snooping ]; then
+		echo 1 > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+	fi
+
+	# 5. Sync front-panel Wi-Fi & WAN LEDs
+	[ -x /etc/hotplug.d/net/90-xc220-wlan-led ] && /etc/hotplug.d/net/90-xc220-wlan-led >/dev/null 2>&1 || true
 }
 
 reload() {

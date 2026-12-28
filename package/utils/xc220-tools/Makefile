@@ -70,13 +70,14 @@ define Build/Compile
 endef
 
 define Package/xc220-tools/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/hotplug.d/iface $(1)/etc/hotplug.d/net
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-fxs $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-sipd $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-loopd $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-hw-helper $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-bob $(1)/usr/sbin/
 	$(INSTALL_BIN) ./files/usr/sbin/xc220ctl $(1)/usr/sbin/
+	$(INSTALL_BIN) ./files/usr/sbin/xc220-autoxpon $(1)/usr/sbin/
 	$(INSTALL_CONF) ./files/etc/config/xc220_hw $(1)/etc/config/
 	$(INSTALL_CONF) ./files/etc/config/xc220_qos $(1)/etc/config/
 	$(INSTALL_CONF) ./files/etc/config/xc220_voip $(1)/etc/config/
@@ -86,6 +87,9 @@ define Package/xc220-tools/install
 	$(INSTALL_BIN) ./files/etc/init.d/xc220-sipd $(1)/etc/init.d/
 	$(INSTALL_BIN) ./files/etc/init.d/xc220-bob $(1)/etc/init.d/
 	$(INSTALL_BIN) ./files/etc/init.d/xc220-hw $(1)/etc/init.d/
+	$(INSTALL_BIN) ./files/etc/init.d/xc220-autoxpon $(1)/etc/init.d/
+	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/90-xc220-wan-led $(1)/etc/hotplug.d/iface/
+	$(INSTALL_BIN) ./files/etc/hotplug.d/net/90-xc220-wlan-led $(1)/etc/hotplug.d/net/
 	$(INSTALL_BIN) ./files/etc/uci-defaults/95-xc220-soc-tune $(1)/etc/uci-defaults/
 endef
 

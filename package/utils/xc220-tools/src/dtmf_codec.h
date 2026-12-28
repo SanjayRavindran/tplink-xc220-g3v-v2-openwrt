@@ -41,4 +41,10 @@ int xc_sip_build_digest_auth(const char *method,
 			     char *out,
 			     size_t out_sz);
 
+/* Type-I Caller ID generators (8 kHz signed 16-bit PCM) */
+/* Bellcore GR-30-CORE MDMF 1200-baud FSK (1200 Hz mark / 2200 Hz space) */
+size_t xc_cid_generate_fsk(const char *number, const char *name, int16_t *out, size_t max_samples);
+/* ETSI / India DTMF Caller ID (D<digits>C, 70 ms tone + 70 ms gap) */
+size_t xc_cid_generate_dtmf(const char *number, int16_t *out, size_t max_samples);
+
 #endif /* XC220_DTMF_CODEC_H */

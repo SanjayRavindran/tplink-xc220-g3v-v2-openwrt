@@ -1,0 +1,32 @@
+#!/bin/sh
+# Drive green:wan-online-25 from actual L3 WAN connection (wan/wan6) instead of raw pon0 carrier.
+
+LED="/sys/class/leds/green:wan-online-25"
+[ -d "$LED" ] || exit 0
+[ "$INTERFACE" = "wan" ] || [ "$INTERFACE" = "wan6" ] || exit 0
+
+. /lib/functions/network.sh
+
+if [ "$ACTION" = "ifup" ] && [ -n "$DEVICE" ]; then
+	echo netdev > "$LED/trigger" 2>/dev/null || exit 0
+	echo "$DEVICE" > "$LED/device_name" 2>/dev/null || true
+	echo 1 > "$LED/link" 2>/dev/null || true
+	echo 1 > "$LED/tx" 2>/dev/null || true
+	echo 1 > "$LED/rx" 2>/dev/null || true
+elif [ "$ACTION" = "ifdown" ]; then
+	local_dev=""
+	network_is_up wan && network_get_device local_dev wan
+	if [ -z "$local_dev" ]; then
+		network_is_up wan6 && network_get_device local_dev wan6
+	fi
+	if [ -n "$local_dev" ]; then
+		echo netdev > "$LED/trigger" 2>/dev/null || exit 0
+		echo "$local_dev" > "$LED/device_name" 2>/dev/null || true
+		echo 1 > "$LED/link" 2>/dev/null || true
+		echo 1 > "$LED/tx" 2>/dev/null || true
+		echo 1 > "$LED/rx" 2>/dev/null || true
+	else
+		echo none > "$LED/trigger" 2>/dev/null || true
+		echo 0 > "$LED/brightness" 2>/dev/null || true
+	fi
+fi

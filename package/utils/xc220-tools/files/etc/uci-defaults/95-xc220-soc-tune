@@ -8,4 +8,9 @@
 	uci set network.globals.packet_steering='2'
 	uci commit network
 }
+br_sec=$(uci -q show network | awk -F. '/\.name='\''br-lan'\''$/ { print $2; exit }')
+if [ -n "$br_sec" ] && [ "$(uci -q get network.${br_sec}.igmp_snooping)" != "1" ]; then
+	uci set "network.${br_sec}.igmp_snooping=1"
+	uci commit network
+fi
 exit 0

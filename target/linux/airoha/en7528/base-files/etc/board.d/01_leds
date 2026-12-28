@@ -15,8 +15,8 @@ case "$board" in
     ucidef_set_led_netdev "lan2" "lan2" "mt7530-0:0a:green:lan" "lan2" "link tx rx"
     ucidef_set_led_netdev "lan3" "lan3" "mt7530-0:0b:green:lan" "lan3" "link tx rx"
     ucidef_set_led_netdev "lan4" "lan4" "mt7530-0:0c:green:lan" "lan4" "link tx rx"
-    ucidef_set_led_netdev "wan" "Internet" "green:wan-online-25" "pon0" "link tx rx"
-    ucidef_set_led_wlan "wlan" "Wi-Fi" "green:wlan-5" "phy0tpt"
+    # Internet LED is driven by /etc/hotplug.d/iface/90-xc220-wan-led on L3 wan ifup/ifdown
+    # Wi-Fi LED is driven by /etc/hotplug.d/net/90-xc220-wlan-led across phy0/phy1
     ;;
 esac
 

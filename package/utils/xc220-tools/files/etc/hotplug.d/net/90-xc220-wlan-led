@@ -1,0 +1,30 @@
+#!/bin/sh
+# Keep front-panel green:wlan-5 tracking whichever radio (phy0 2.4G or phy1 5G) is active.
+
+LED="/sys/class/leds/green:wlan-5"
+[ -d "$LED" ] || exit 0
+
+phy_has_up() {
+	local target_phy="$1"
+	for net in /sys/class/net/*; do
+		[ -d "$net/phy80211" ] || continue
+		local p
+		p=$(basename "$(readlink -f "$net/phy80211" 2>/dev/null)")
+		[ "$p" = "$target_phy" ] || continue
+		local flags
+		flags=$(cat "$net/flags" 2>/dev/null || echo "0x0")
+		if [ $((flags & 1)) -ne 0 ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+if phy_has_up phy0; then
+	echo phy0tpt > "$LED/trigger" 2>/dev/null || true
+elif phy_has_up phy1; then
+	echo phy1tpt > "$LED/trigger" 2>/dev/null || true
+else
+	echo none > "$LED/trigger" 2>/dev/null || true
+	echo 0 > "$LED/brightness" 2>/dev/null || true
+fi

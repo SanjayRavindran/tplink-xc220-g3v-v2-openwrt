@@ -626,6 +626,11 @@ function isp_status() {
 	if (sip_raw) {
 		try { sip_st = json(sip_raw); } catch (e) {}
 	}
+	let auto_raw = readfile_trim('/var/run/xc220-autoxpon.json');
+	let auto_st = {};
+	if (auto_raw) {
+		try { auto_st = json(auto_raw); } catch (e) {}
+	}
 	let vcfg = c.get_all('xc220_voip', 'sip') || {};
 
 	return {
@@ -643,7 +648,8 @@ function isp_status() {
 			equipment_id: xcfg.equipment_id || readfile_trim('/sys/class/xpon/xpon0/config/equipment_id') || '',
 			olt_profile: xcfg.olt_profile || readfile_trim('/sys/class/xpon/xpon0/config/olt_profile') || '',
 			loid: xcfg.loid || readfile_trim('/sys/class/xpon/xpon0/config/loid') || '',
-			auto_state: xpon_st.auto_state || ''
+			auto_state: auto_st.state || xpon_st.auto_state || '',
+			autoxpon: auto_st
 		},
 		wan: {
 			up: wan_st.up == true,
@@ -1164,10 +1170,18 @@ function isp_apply(id) {
 		exec_capture('/etc/init.d/xc220-sipd stop 2>&1');
 	}
 
-	/* 5. Persist active profile */
+	/* 5. Persist active profile and manage auto-xPON dwell prober */
 	c.set('xc220_isp', 'globals', 'globals');
 	c.set('xc220_isp', 'globals', 'active_profile', id);
 	c.commit('xc220_isp');
+	if (mode == 'auto' && p.xpon_enabled != '0') {
+		exec_capture('/etc/init.d/xc220-autoxpon enable >/dev/null 2>&1');
+		exec_capture('/etc/init.d/xc220-autoxpon restart >/dev/null 2>&1');
+	} else {
+		exec_capture('/etc/init.d/xc220-autoxpon stop >/dev/null 2>&1');
+		exec_capture('/etc/init.d/xc220-autoxpon disable >/dev/null 2>&1');
+		exec_capture('rm -f /var/run/xc220-autoxpon.json');
+	}
 
 	return {
 		ok: true,

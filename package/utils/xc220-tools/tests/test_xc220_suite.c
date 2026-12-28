@@ -365,6 +365,34 @@ static void test_bob_patch_misc_bounds(void)
 	printf("PASS: 768 KiB misc patcher isolation & roundtrip misc-info verification\n");
 }
 
+static void test_caller_id_generators(void)
+{
+	int16_t buf[24000];
+	size_t n = xc_cid_generate_fsk("+919876543210", "Alice", buf, sizeof(buf) / sizeof(buf[0]));
+	assert(n > 4000 && n < 24000);
+	int16_t peak = 0;
+	for (size_t i = 0; i < n; i++) {
+		int16_t a = buf[i] < 0 ? (int16_t)-buf[i] : buf[i];
+		if (a > peak) peak = a;
+	}
+	assert(peak > 4000 && peak < 5000);
+
+	/* Also check display name extraction helper */
+	char dn[32];
+	xc_sip_extract_display_name("\"Airtel Test\" <sip:+914412345678@ims.airtel.in>", dn, sizeof(dn));
+	assert(strcmp(dn, "Airtel Test") == 0);
+	xc_sip_extract_display_name("Bob <sip:1001@pbx.lan>", dn, sizeof(dn));
+	assert(strcmp(dn, "Bob") == 0);
+
+	/* DTMF CID: D + 10 digits + C = 12 symbols * (560 + 560) = 13440 samples */
+	size_t dn_samples = xc_cid_generate_dtmf("9876543210", buf, sizeof(buf) / sizeof(buf[0]));
+	assert(dn_samples == 12u * 1120u);
+	/* Verify D-tone (941 + 1633 Hz) starts cleanly and ends with silence gap */
+	assert(buf[560] == 0 && buf[1119] == 0);
+	assert(xc_cid_generate_dtmf("", buf, sizeof(buf) / sizeof(buf[0])) == 0);
+	printf("PASS: Type-I Caller ID (Bellcore FSK MDMF + DTMF D..C + From display name)\n");
+}
+
 int main(void)
 {
 	test_g711();
@@ -376,6 +404,7 @@ int main(void)
 	test_bob_stock_decode_and_endian();
 	test_bob_calibration_equations();
 	test_bob_patch_misc_bounds();
-	printf("ALL XC220 UNIT TESTS PASSED (9/9 SUITES)!\n");
+	test_caller_id_generators();
+	printf("ALL XC220 UNIT TESTS PASSED (10/10 SUITES)!\n");
 	return 0;
 }

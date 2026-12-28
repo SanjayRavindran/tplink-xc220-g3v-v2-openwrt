@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ---- G.711 u-law / A-law (Sun/ITU reference bit-exact conversion) ---- */
 
@@ -453,4 +454,198 @@ int xc_sip_build_digest_auth(const char *method,
 			 opaque[0] ? "\"" : "");
 	}
 	return 0;
+}
+
+/* ---- Type-I Caller ID Generators (8 kHz PCM) ---- */
+
+static size_t cid_fsk_emit_bit(int bit, double *phase, int *bit_pos,
+			       int16_t *out, size_t pos, size_t max_samples)
+{
+	/* 1200 baud at 8000 Hz => exact rational 20/3 samples per bit */
+	const double two_pi = 6.28318530717958647692;
+	const double freq = bit ? 1200.0 : 2200.0;
+	const double step = two_pi * freq / 8000.0;
+	const double amp = 4500.0; /* ~-14 dBm0 */
+	/* Accumulate 1200 * n_samples modulo 8000 to maintain exact baud rate */
+	int next_num = *bit_pos + 8000;
+	int n_samples = next_num / 1200;
+	*bit_pos = next_num % 1200;
+
+	for (int i = 0; i < n_samples && pos < max_samples; i++) {
+		out[pos++] = (int16_t)lround(sin(*phase) * amp);
+		*phase += step;
+		if (*phase >= two_pi)
+			*phase -= two_pi;
+	}
+	return pos;
+}
+
+static size_t cid_fsk_emit_byte(uint8_t byte, double *phase, int *bit_pos,
+				int16_t *out, size_t pos, size_t max_samples)
+{
+	/* 8N1: start(0), 8 LSB-first data bits, stop(1) */
+	pos = cid_fsk_emit_bit(0, phase, bit_pos, out, pos, max_samples);
+	for (int b = 0; b < 8; b++)
+		pos = cid_fsk_emit_bit((byte >> b) & 1, phase, bit_pos, out, pos, max_samples);
+	pos = cid_fsk_emit_bit(1, phase, bit_pos, out, pos, max_samples);
+	return pos;
+}
+
+size_t xc_cid_generate_fsk(const char *number, const char *name,
+			   int16_t *out, size_t max_samples)
+{
+	if (!out || max_samples == 0)
+		return 0;
+
+	uint8_t msg[80];
+	size_t mlen = 0;
+	uint8_t body[72];
+	size_t blen = 0;
+
+	/* Param 0x01: Date & Time (MMDDHHMM) */
+	time_t now = time(NULL);
+	struct tm tm_buf;
+	struct tm *tm = localtime_r(&now, &tm_buf);
+	char dt[9] = "01010000";
+	if (tm)
+		snprintf(dt, sizeof(dt), "%02u%02u%02u%02u",
+			 (unsigned)((tm->tm_mon + 1) % 100),
+			 (unsigned)(tm->tm_mday % 100),
+			 (unsigned)(tm->tm_hour % 100),
+			 (unsigned)(tm->tm_min % 100));
+	body[blen++] = 0x01;
+	body[blen++] = 8;
+	memcpy(body + blen, dt, 8);
+	blen += 8;
+
+	/* Param 0x02: Calling Line Number (digits/+/up to 15 chars) or 0x04 'O' */
+	char clean_num[16];
+	size_t nlen = 0;
+	if (number) {
+		for (size_t i = 0; number[i] && nlen < 15; i++) {
+			unsigned char ch = (unsigned char)number[i];
+			if (isdigit(ch) || ch == '+' || ch == '*' || ch == '#')
+				clean_num[nlen++] = (char)ch;
+		}
+	}
+	if (nlen > 0) {
+		body[blen++] = 0x02;
+		body[blen++] = (uint8_t)nlen;
+		memcpy(body + blen, clean_num, nlen);
+		blen += nlen;
+	} else {
+		body[blen++] = 0x04;
+		body[blen++] = 1;
+		body[blen++] = 'O';
+	}
+
+	/* Param 0x07: Calling Name (optional, printable ASCII, up to 15 chars) */
+	char clean_name[16];
+	size_t namelen = 0;
+	if (name) {
+		for (size_t i = 0; name[i] && namelen < 15; i++) {
+			unsigned char ch = (unsigned char)name[i];
+			if (ch >= 0x20 && ch <= 0x7e && ch != '"')
+				clean_name[namelen++] = (char)ch;
+		}
+	}
+	if (namelen > 0 && blen + 2 + namelen <= sizeof(body)) {
+		body[blen++] = 0x07;
+		body[blen++] = (uint8_t)namelen;
+		memcpy(body + blen, clean_name, namelen);
+		blen += namelen;
+	}
+
+	/* MDMF frame: 0x80 (SDMF/MDMF Call Setup), length, body, 2's complement checksum */
+	msg[mlen++] = 0x80;
+	msg[mlen++] = (uint8_t)blen;
+	memcpy(msg + mlen, body, blen);
+	mlen += blen;
+
+	uint32_t sum = 0;
+	for (size_t i = 0; i < mlen; i++)
+		sum += msg[i];
+	msg[mlen++] = (uint8_t)((0u - sum) & 0xffu);
+
+	double phase = 0.0;
+	int bit_pos = 0;
+	size_t pos = 0;
+
+	/* Channel seizure: 300 alternating 0/1 bits */
+	for (int i = 0; i < 300; i++)
+		pos = cid_fsk_emit_bit(i & 1, &phase, &bit_pos, out, pos, max_samples);
+	/* Mark signal: 180 bits of '1' (150 ms) */
+	for (int i = 0; i < 180; i++)
+		pos = cid_fsk_emit_bit(1, &phase, &bit_pos, out, pos, max_samples);
+	/* Payload bytes framed 8N1 */
+	for (size_t i = 0; i < mlen; i++)
+		pos = cid_fsk_emit_byte(msg[i], &phase, &bit_pos, out, pos, max_samples);
+	/* Trailing mark bits */
+	for (int i = 0; i < 10; i++)
+		pos = cid_fsk_emit_bit(1, &phase, &bit_pos, out, pos, max_samples);
+
+	return pos;
+}
+
+static int dtmf_freqs_for_char(char ch, double *f_low, double *f_high)
+{
+	switch (toupper((unsigned char)ch)) {
+	case '1': *f_low = 697; *f_high = 1209; return 0;
+	case '2': *f_low = 697; *f_high = 1336; return 0;
+	case '3': *f_low = 697; *f_high = 1477; return 0;
+	case 'A': *f_low = 697; *f_high = 1633; return 0;
+	case '4': *f_low = 770; *f_high = 1209; return 0;
+	case '5': *f_low = 770; *f_high = 1336; return 0;
+	case '6': *f_low = 770; *f_high = 1477; return 0;
+	case 'B': *f_low = 770; *f_high = 1633; return 0;
+	case '7': *f_low = 852; *f_high = 1209; return 0;
+	case '8': *f_low = 852; *f_high = 1336; return 0;
+	case '9': *f_low = 852; *f_high = 1477; return 0;
+	case 'C': *f_low = 852; *f_high = 1633; return 0;
+	case '*': *f_low = 941; *f_high = 1209; return 0;
+	case '0': *f_low = 941; *f_high = 1336; return 0;
+	case '#': *f_low = 941; *f_high = 1477; return 0;
+	case 'D': *f_low = 941; *f_high = 1633; return 0;
+	default: return -1;
+	}
+}
+
+size_t xc_cid_generate_dtmf(const char *number, int16_t *out, size_t max_samples)
+{
+	if (!out || max_samples == 0)
+		return 0;
+
+	char seq[20];
+	size_t slen = 0;
+	seq[slen++] = 'D';
+	if (number) {
+		for (size_t i = 0; number[i] && slen < 16; i++) {
+			unsigned char ch = (unsigned char)number[i];
+			if (isdigit(ch) || ch == '*' || ch == '#')
+				seq[slen++] = (char)ch;
+		}
+	}
+	if (slen == 1)
+		return 0;
+	seq[slen++] = 'C';
+
+	const double two_pi = 6.28318530717958647692;
+	const size_t tone_samples = 560; /* 70 ms @ 8 kHz */
+	const size_t gap_samples = 560;  /* 70 ms @ 8 kHz */
+	const double amp = 4000.0;       /* ~-12 dBm0 combined */
+	size_t pos = 0;
+
+	for (size_t s = 0; s < slen && pos < max_samples; s++) {
+		double fl = 0, fh = 0;
+		if (dtmf_freqs_for_char(seq[s], &fl, &fh) != 0)
+			continue;
+		for (size_t i = 0; i < tone_samples && pos < max_samples; i++) {
+			double t = (double)i / 8000.0;
+			double v = (sin(two_pi * fl * t) + sin(two_pi * fh * t)) * amp;
+			out[pos++] = (int16_t)lround(v);
+		}
+		for (size_t i = 0; i < gap_samples && pos < max_samples; i++)
+			out[pos++] = 0;
+	}
+	return pos;
 }

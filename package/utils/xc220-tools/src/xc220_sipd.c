@@ -55,9 +55,44 @@ typedef struct {
 	int reg_expires;
 	int active_server_port;
 	char active_server_ip[64];
+	int cid_mode; /* 0=none, 1=fsk, 2=dtmf */
 } sip_cfg_t;
 
 /* ---- Portable SIP/SDP parsing & formatting helpers ---- */
+
+static void xc_sip_extract_display_name(const char *hdr, char *out, size_t out_sz)
+{
+	if (!out || out_sz == 0)
+		return;
+	out[0] = '\0';
+	if (!hdr)
+		return;
+	const char *p = hdr;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p == '"') {
+		p++;
+		const char *end = strchr(p, '"');
+		if (end && end > p) {
+			size_t n = (size_t)(end - p);
+			if (n >= out_sz)
+				n = out_sz - 1;
+			memcpy(out, p, n);
+			out[n] = '\0';
+		}
+		return;
+	}
+	const char *lt = strchr(p, '<');
+	if (lt && lt > p) {
+		while (lt > p && (lt[-1] == ' ' || lt[-1] == '\t'))
+			lt--;
+		size_t n = (size_t)(lt - p);
+		if (n >= out_sz)
+			n = out_sz - 1;
+		memcpy(out, p, n);
+		out[n] = '\0';
+	}
+}
 
 int xc_sip_parse_status(const char *msg)
 {
@@ -550,6 +585,7 @@ int main(int argc, char **argv)
 	cfg.local_rtp_port = 10000;
 	cfg.dial_timeout = 4;
 	cfg.reg_expires = 180;
+	cfg.cid_mode = 1; /* default Bellcore FSK */
 	snprintf(cfg.fxs_dev, sizeof(cfg.fxs_dev), "/dev/en75xx-fxs0");
 	snprintf(cfg.led_path, sizeof(cfg.led_path), "/sys/class/leds/green:voip-27/brightness");
 	snprintf(cfg.state_file, sizeof(cfg.state_file), "/var/run/xc220-sipd.json");
@@ -594,8 +630,14 @@ int main(int argc, char **argv)
 			cfg.keepalive_interval = atoi(argv[++i]);
 			if (cfg.keepalive_interval < 0) cfg.keepalive_interval = 0;
 			if (cfg.keepalive_interval > 300) cfg.keepalive_interval = 300;
+		}
+		else if (!strcmp(argv[i], "-C") && i + 1 < argc) {
+			const char *cm = argv[++i];
+			if (!strcasecmp(cm, "none")) cfg.cid_mode = 0;
+			else if (!strcasecmp(cm, "dtmf")) cfg.cid_mode = 2;
+			else cfg.cid_mode = 1;
 		} else {
-			fprintf(stderr, "Usage: xc220-sipd -s server -u user -P pass [-p 5060] [-O proxy1,proxy2] [-A auth_user] [-e 60..3600] [-c pcmu|pcma] [-I ifname] [-k 0..300]\n");
+			fprintf(stderr, "Usage: xc220-sipd -s server -u user -P pass [-p 5060] [-O proxy1,proxy2] [-A auth_user] [-e 60..3600] [-c pcmu|pcma] [-C fsk|dtmf|none] [-I ifname] [-k 0..300]\n");
 			return 1;
 		}
 	}
@@ -688,6 +730,11 @@ int main(int argc, char **argv)
 	dtmf_detector_t dtmf_det;
 	xc_dtmf_init(&dtmf_det);
 	uint32_t prev_hook = EN75XX_VOICE_ONHOOK;
+	int16_t cid_buf[24000];
+	size_t cid_len = 0, cid_pos = 0;
+	int cid_state = 0; /* 0=idle, 1=wait silent window after 1st ring, 2=sending PCM */
+	struct timespec cid_arm_ts = { 0, 0 };
+	struct timespec cid_last_chunk = { 0, 0 };
 
 	write_runtime_json(&cfg, registered, reg_status, call_st, cur_peer, rtp_rx, rtp_tx);
 
@@ -750,6 +797,9 @@ int main(int argc, char **argv)
 					slic_tone(fxs_fd, 350, 440, -13, 0, 0);
 					last_digit_ts = now;
 				} else if (call_st == CALL_RINGING_IN) {
+					cid_state = 0;
+					cid_pos = 0;
+					cid_len = 0;
 					slic_ring(fxs_fd, 0);
 					slic_set_lf(fxs_fd, EN75XX_VOICE_LINEFEED_ACTIVE);
 					(void)ioctl(fxs_fd, EN75XX_VOICE_FLUSH);
@@ -988,6 +1038,8 @@ int main(int argc, char **argv)
 					xc_sip_find_header(msg, "Call-ID", cur_call_id, sizeof(cur_call_id));
 					xc_sip_find_header(msg, "CSeq", in_cseq, sizeof(in_cseq));
 					xc_sip_extract_uri_user(in_from, cur_peer, sizeof(cur_peer));
+					char cid_name[64] = "";
+					xc_sip_extract_display_name(in_from, cid_name, sizeof(cid_name));
 
 					char rip[64];
 					uint16_t rport = 0;
@@ -1004,6 +1056,19 @@ int main(int argc, char **argv)
 						sendto(sip_fd, ring180, (size_t)rlen, 0, (struct sockaddr *)&from, flen);
 					slic_ring(fxs_fd, 1);
 					call_st = CALL_RINGING_IN;
+					cid_len = 0;
+					cid_pos = 0;
+					cid_state = 0;
+					if (cfg.cid_mode == 1)
+						cid_len = xc_cid_generate_fsk(cur_peer, cid_name, cid_buf,
+								      sizeof(cid_buf) / sizeof(cid_buf[0]));
+					else if (cfg.cid_mode == 2)
+						cid_len = xc_cid_generate_dtmf(cur_peer, cid_buf,
+								       sizeof(cid_buf) / sizeof(cid_buf[0]));
+					if (cid_len > 0) {
+						clock_gettime(CLOCK_MONOTONIC, &cid_arm_ts);
+						cid_state = 1;
+					}
 					write_runtime_json(&cfg, registered, reg_status, call_st, cur_peer, rtp_rx, rtp_tx);
 				} else if (strncmp(msg, "BYE ", 4) == 0 || strncmp(msg, "CANCEL ", 7) == 0) {
 					char via[256] = "", fr[256] = "", to[256] = "", cid[96] = "", cs[64] = "";
@@ -1019,6 +1084,9 @@ int main(int argc, char **argv)
 							    via, fr, to, cid, cs);
 					if (olen > 0)
 						sendto(sip_fd, ok, (size_t)olen, 0, (struct sockaddr *)&from, flen);
+					cid_state = 0;
+					cid_pos = 0;
+					cid_len = 0;
 					slic_ring(fxs_fd, 0);
 					slic_tone(fxs_fd, 0, 0, 0, 0, 0);
 					slic_set_lf(fxs_fd, EN75XX_VOICE_LINEFEED_STANDBY);
@@ -1082,6 +1150,37 @@ int main(int argc, char **argv)
 					sendto(rtp_fd, rtp, sizeof(rtp), 0,
 					       (struct sockaddr *)&rtp_peer, sizeof(rtp_peer));
 					rtp_tx++;
+				}
+			}
+		}
+		/* Non-blocking Type-I Caller ID playback (between 1st and 2nd ring) */
+		if (call_st == CALL_RINGING_IN && cid_state != 0) {
+			struct timespec mnow;
+			clock_gettime(CLOCK_MONOTONIC, &mnow);
+			if (cid_state == 1) {
+				long ms = (mnow.tv_sec - cid_arm_ts.tv_sec) * 1000L +
+					  (mnow.tv_nsec - cid_arm_ts.tv_nsec) / 1000000L;
+				/* 1000 ms first ring burst + 500 ms silent guard */
+				if (ms >= 1500L) {
+					cid_state = 2;
+					cid_pos = 0;
+					cid_last_chunk = mnow;
+					(void)ioctl(fxs_fd, EN75XX_VOICE_FLUSH);
+				}
+			} else if (cid_state == 2) {
+				long ms = (mnow.tv_sec - cid_last_chunk.tv_sec) * 1000L +
+					  (mnow.tv_nsec - cid_last_chunk.tv_nsec) / 1000000L;
+				if (ms >= 20L) {
+					size_t chunk = cid_len - cid_pos;
+					if (chunk > DTMF_FRAME_SAMPLES)
+						chunk = DTMF_FRAME_SAMPLES;
+					if (chunk > 0) {
+						if (write(fxs_fd, cid_buf + cid_pos, chunk * sizeof(int16_t)) < 0) {}
+						cid_pos += chunk;
+					}
+					cid_last_chunk = mnow;
+					if (cid_pos >= cid_len)
+						cid_state = 0;
 				}
 			}
 		}

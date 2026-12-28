@@ -35,6 +35,11 @@ return view.extend({
 		o = s.option(form.ListValue, 'codec', _('Preferred G.711 Codec'));
 		o.value('pcma', 'PCMA (G.711 A-law)');
 		o.value('pcmu', 'PCMU (G.711 u-law)');
+		o = s.option(form.ListValue, 'caller_id', _('Caller ID Format'));
+		o.value('fsk', 'FSK (Bellcore MDMF)');
+		o.value('dtmf', 'DTMF (ETSI/India)');
+		o.value('none', 'Disabled');
+		o.default = 'fsk';
 		o = s.option(form.Value, 'dial_timeout', _('Inter-digit Dial Timeout (s)'));
 		o.datatype = 'uinteger';
 		o.default = '4';

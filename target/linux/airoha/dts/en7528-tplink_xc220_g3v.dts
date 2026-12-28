@@ -114,6 +114,9 @@
 };
 
 &spi0 {
+	assigned-clocks = <&scuclk EN7523_CLK_SPI>;
+	assigned-clock-rates = <40000000>;
+
 	flash@0 {
 		reg = <0>;
 		compatible = "jedec,spi-nor";
@@ -163,7 +166,7 @@
 					};
 
 					eeprom2_4: eeprom@60000 {
-						reg = <0x60000 0x200>;
+						reg = <0x60000 0x400>;
 					};
 
 					eeprom5: eeprom@70000 {
@@ -231,7 +234,6 @@ Wireless CHIPS:
 		nvmem-cells = <&macaddr 1>, <&eeprom2_4>;
 		nvmem-cell-names = "mac-address", "eeprom";
 		ieee80211-freq-limit = <2400000 2500000>;
-		mediatek,eeprom-mode;
 	};
 };
 
