@@ -1,0 +1,24 @@
+From: Sanjay Ravindran <mail2snjyrvndrn@gmail.com>
+Subject: [PATCH] mt76: mt7615: use MT7663_EEPROM_SIZE when loading MT7663 EEPROM
+
+MT7663 stores a 1536-byte (0x600) calibration EEPROM in flash/NVMEM,
+whereas MT7615_EEPROM_FULL_SIZE is 19880 bytes. Passing the larger
+size to mt76_eeprom_init() causes mt76_get_of_data_from_nvmem() to
+reject valid 0x600-byte MT7663 NVMEM cells with -EINVAL, leaving the
+EEPROM zeroed and capping 5 GHz TX power at 3.0 dBm.
+---
+ mt7615/eeprom.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+--- a/mt7615/eeprom.c
++++ b/mt7615/eeprom.c
+@@ -103,7 +103,8 @@ static int mt7615_eeprom_load(struct mt7
+ 
+ 	BUILD_BUG_ON(MT7615_EEPROM_FULL_SIZE < MT7663_EEPROM_SIZE);
+ 
+-	ret = mt76_eeprom_init(mdev, MT7615_EEPROM_FULL_SIZE);
++	ret = mt76_eeprom_init(mdev, is_mt7663(mdev) ? MT7663_EEPROM_SIZE :
++				     MT7615_EEPROM_FULL_SIZE);
+ 	if (ret < 0)
+ 		return ret;
+ 
