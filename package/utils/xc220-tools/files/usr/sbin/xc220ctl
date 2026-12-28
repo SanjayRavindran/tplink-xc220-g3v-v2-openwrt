@@ -145,20 +145,32 @@ function get_optics_info() {
 	}
 
 	let frontend = {};
-	for (let fe in list_dir('/sys/class/optical_frontend')) {
-		let b = `/sys/class/optical_frontend/${fe}`;
+	let fe_root = '/sys/class/bob';
+	let fe_list = list_dir(fe_root);
+	if (!length(fe_list)) {
+		fe_root = '/sys/class/optical_frontend';
+		fe_list = list_dir(fe_root);
+	}
+	for (let fe in fe_list) {
+		let b = `${fe_root}/${fe}`;
 		frontend[fe] = {
 			vendor: readfile_trim(`${b}/vendor`),
 			model: readfile_trim(`${b}/model`),
 			type: readfile_trim(`${b}/type`),
-			protocol: readfile_trim(`${b}/protocol`),
-			supported_protocols: readfile_trim(`${b}/supported_protocols`),
+			protocol: readfile_trim(`${b}/mode`) ?? readfile_trim(`${b}/protocol`),
+			supported_protocols: readfile_trim(`${b}/supported_modes`) ?? readfile_trim(`${b}/supported_protocols`),
 			alarms: readfile_trim(`${b}/alarms`),
+			present: readfile_trim(`${b}/present`),
+			ready: readfile_trim(`${b}/ready`),
+			calibrated: readfile_trim(`${b}/calibrated`),
+			tx_enabled: readfile_trim(`${b}/tx_enabled`),
 			bob_valid: readfile_trim(`${b}/bob/valid`) ?? readfile_trim(`${b}/valid`),
 			bob_source: readfile_trim(`${b}/bob/source`) ?? readfile_trim(`${b}/source`),
 			bob_magic: readfile_trim(`${b}/bob/magic`) ?? readfile_trim(`${b}/magic`),
 			bob_chip_id: readfile_trim(`${b}/bob/chip_id`) ?? readfile_trim(`${b}/chip_id`),
-			bob_profile: readfile_trim(`${b}/bob/profile`) ?? readfile_trim(`${b}/profile`)
+			bob_profile: readfile_trim(`${b}/bob/profile`) ?? readfile_trim(`${b}/profile`),
+			bob_endian: readfile_trim(`${b}/bob/endian`) ?? readfile_trim(`${b}/endian`),
+			bob_size: readfile_trim(`${b}/bob/size`) ?? readfile_trim(`${b}/size`)
 		};
 	}
 
@@ -167,8 +179,11 @@ function get_optics_info() {
 		let b = `/sys/class/xpon/${xp}`;
 		xpon[xp] = {
 			mode: readfile_trim(`${b}/mode`),
-			state: readfile_trim(`${b}/state`),
-			oam_state: readfile_trim(`${b}/oam/state`)
+			state: readfile_trim(`${b}/state/registration`) ?? readfile_trim(`${b}/state`),
+			hw_readiness: readfile_trim(`${b}/state/hw_readiness`),
+			los: readfile_trim(`${b}/state/los`),
+			carrier: readfile_trim(`${b}/state/carrier`),
+			oam_state: readfile_trim(`${b}/oam/oam_status`) ?? readfile_trim(`${b}/oam/state`)
 		};
 	}
 
@@ -414,6 +429,32 @@ const ISP_XPON_OPT_KEYS = [
 	'epon_vendor_info', 'ctc_model', 'ctc_hw_ver', 'ctc_sw_ver', 'ctc_fw_ver'
 ];
 
+/* xpon-agent v2.0.0 UCI option mapping (pon-device section) */
+const ISP_TO_XPON_V2_KEY = {
+	serial: 'serial',
+	vendor_id: 'vendor_id',
+	equipment_id: 'equipment_id',
+	hardware_version: 'hw_version',
+	software_version_0: 'sw_version_0',
+	software_version_1: 'sw_version_1',
+	password: 'password',
+	omcc_version: 'omcc_version',
+	onu_type: 'onu_type',
+	olt_profile: 'olt_profile',
+	olt_profile_force: 'olt_profile_force',
+	loid: 'loid',
+	loid_passwd: 'loid_password'
+};
+
+function find_xpon_section(c) {
+	let found = null;
+	c.foreach('xpon', 'pon-device', (s) => {
+		if (!found)
+			found = s['.name'];
+	});
+	return found || 'airoha_1g';
+}
+
 const ISP_PROFILE_KEYS = [
 	'name', 'notes',
 	'xpon_enabled', 'xpon_mode', 'auto_dwell_sec', 'pon_mac',
@@ -570,9 +611,12 @@ function isp_status() {
 	if (active != '')
 		active_name = c.get('xc220_isp', active, 'name') || active;
 
-	let xpon_st = exec_json("ubus call xpon.agent status '{}' 2>/dev/null") || {};
-	let omci_st = exec_json("ubus call xpon.agent omci_status '{}' 2>/dev/null") || {};
-	let xcfg = c.get_all('xpon', 'main') || {};
+	let xsec = find_xpon_section(c);
+	let xcfg = c.get_all('xpon', xsec) || {};
+	let xpon_raw = exec_json("ubus call xpon.agent status '{}' 2>/dev/null") || {};
+	let xpon_st = (type(xpon_raw.status) == 'object') ? xpon_raw.status : xpon_raw;
+	let omci_raw = exec_json("ubus call xpon.agent omci_status '{}' 2>/dev/null") || {};
+	let omci_st = (type(omci_raw.status) == 'object') ? omci_raw.status : omci_raw;
 
 	let wan_st = exec_json('ubus call network.interface.wan status 2>/dev/null') || {};
 	let wan6_st = exec_json('ubus call network.interface.wan6 status 2>/dev/null') || {};
@@ -589,16 +633,16 @@ function isp_status() {
 		active_profile: active,
 		active_name: active_name,
 		xpon: {
-			enabled: xcfg.enabled == '1',
+			enabled: (xpon_st.admin_up != null) ? (xpon_st.admin_up == true) : (xcfg.enabled == '1'),
 			configured_mode: xcfg.mode || '',
-			mode: xpon_st.mode_name || xpon_st.mode || xcfg.mode || '',
-			state: xpon_st.state_name || xpon_st.link_state || xpon_st.state || '',
+			mode: xpon_st.tech_name || xpon_st.mode_name || xpon_st.mode || xcfg.mode || '',
+			state: xpon_st.registration_name || xpon_st.hw_readiness_name || xpon_st.state_name || xpon_st.link_state || xpon_st.state || '',
 			pon_mac: readfile_trim('/sys/class/net/pon0/address') || xcfg.pon_mac || '',
-			serial: xcfg.serial || omci_st.serial || '',
-			vendor_id: xcfg.vendor_id || '',
-			equipment_id: xcfg.equipment_id || '',
-			olt_profile: xcfg.olt_profile || '',
-			loid: xcfg.loid || '',
+			serial: xcfg.serial || readfile_trim('/sys/class/xpon/xpon0/config/serial_number') || omci_st.serial || '',
+			vendor_id: xcfg.vendor_id || readfile_trim('/sys/class/xpon/xpon0/config/vendor_id') || '',
+			equipment_id: xcfg.equipment_id || readfile_trim('/sys/class/xpon/xpon0/config/equipment_id') || '',
+			olt_profile: xcfg.olt_profile || readfile_trim('/sys/class/xpon/xpon0/config/olt_profile') || '',
+			loid: xcfg.loid || readfile_trim('/sys/class/xpon/xpon0/config/loid') || '',
 			auto_state: xpon_st.auto_state || ''
 		},
 		wan: {
@@ -677,7 +721,10 @@ function isp_capture(dst_id, new_name) {
 	if (!valid_isp_id(dst_id))
 		return { ok: false, error: 'invalid profile id' };
 	let c = uci.cursor();
-	let xcfg = c.get_all('xpon', 'main') || {};
+	let xsec = find_xpon_section(c);
+	let xcfg = c.get_all('xpon', xsec) || {};
+	let xpon_raw = exec_json("ubus call xpon.agent status '{}' 2>/dev/null") || {};
+	let xpon_st = (type(xpon_raw.status) == 'object') ? xpon_raw.status : xpon_raw;
 	let wan = c.get_all('network', 'wan') || {};
 	let wan6 = c.get_all('network', 'wan6') || {};
 	let voip = c.get_all('network', 'voip') || {};
@@ -687,14 +734,17 @@ function isp_capture(dst_id, new_name) {
 	set_or_del(c, 'xc220_isp', dst_id, 'name', (new_name && trim(new_name) != '') ? trim(new_name) : `Captured (${dst_id})`);
 	set_or_del(c, 'xc220_isp', dst_id, 'notes', 'Captured from live router configuration');
 
-	set_or_del(c, 'xc220_isp', dst_id, 'xpon_enabled', xcfg.enabled || '0');
-	set_or_del(c, 'xc220_isp', dst_id, 'xpon_mode', xcfg.mode || 'gpon');
+	let cap_enabled = (xpon_st.admin_up != null) ? (xpon_st.admin_up ? '1' : '0') : (xcfg.enabled || '0');
+	let cap_mode = non_empty_str(xcfg.mode) || non_empty_str(xpon_st.tech_name) || 'gpon';
+	set_or_del(c, 'xc220_isp', dst_id, 'xpon_enabled', cap_enabled);
+	set_or_del(c, 'xc220_isp', dst_id, 'xpon_mode', cap_mode);
 	for (let k in ISP_XPON_OPT_KEYS) {
 		let dst_k = (k == 'password') ? 'gpon_password' : k;
-		set_or_del(c, 'xc220_isp', dst_id, dst_k, xcfg[k]);
+		let v2_k = ISP_TO_XPON_V2_KEY[k] || k;
+		set_or_del(c, 'xc220_isp', dst_id, dst_k, xcfg[v2_k] ?? xcfg[k]);
 	}
-	set_or_del(c, 'xc220_isp', dst_id, 'permissive', xcfg.permissive || '1');
-	set_or_del(c, 'xc220_isp', dst_id, 'fake_omci', xcfg.fake_omci || '0');
+	set_or_del(c, 'xc220_isp', dst_id, 'permissive', xcfg.omci_permissive ?? xcfg.permissive ?? '1');
+	set_or_del(c, 'xc220_isp', dst_id, 'fake_omci', xcfg.omci_fake ?? xcfg.fake_omci ?? '0');
 	set_or_del(c, 'xc220_isp', dst_id, 'dying_gasp', xcfg.dying_gasp || '1');
 
 	let wdev = wan.device || 'pon0';
@@ -811,32 +861,54 @@ function isp_apply(id) {
 	let voip_mac = valid_mac(p.voip_mac) || wan_mac;
 	let voip_proto = (lc(trim(`${p.voip_proto || 'dhcp'}`)) == 'static') ? 'static' : 'dhcp';
 
+	let xsec = find_xpon_section(c);
+	let target_mode = (mode == 'auto') ? 'gpon' : mode;
 	/* 1. Tear down stale VLAN subinterfaces if mode is changing so xpon set_mode never hits EBUSY */
-	let old_mode = lc(trim(`${c.get('xpon', 'main', 'mode') || ''}`));
-	if (old_mode != mode)
+	let live_mode_str = lc(trim(readfile_trim('/sys/class/xpon/xpon0/mode') || ''));
+	let old_mode = lc(trim(`${c.get('xpon', xsec, 'mode') || ''}`));
+	if (!old_mode && index(live_mode_str, 'epon') >= 0)
+		old_mode = 'epon';
+	else if (!old_mode && index(live_mode_str, 'gpon') >= 0)
+		old_mode = 'gpon';
+	if (old_mode != target_mode)
 		cleanup_pon_vlans();
 
-	/* 2. Apply Layer 1: xPON (/etc/config/xpon + xpon.agent apply) */
-	c.set('xpon', 'main', 'agent');
-	c.set('xpon', 'main', 'device', '0');
-	c.set('xpon', 'main', 'enabled', (p.xpon_enabled == '0') ? '0' : '1');
-	c.set('xpon', 'main', 'mode', mode);
-	c.set('xpon', 'main', 'permissive', (p.permissive == '0') ? '0' : '1');
-	c.set('xpon', 'main', 'fake_omci', (p.fake_omci == '1') ? '1' : '0');
-	c.set('xpon', 'main', 'dying_gasp', (p.dying_gasp == '0') ? '0' : '1');
-	for (let k in ISP_XPON_OPT_KEYS) {
+	/* 2. Apply Layer 1: xPON v2.0.0 (pon-device section + xpon.agent apply) */
+	if (xsec != 'main' && c.get_all('xpon', 'main'))
+		c.delete('xpon', 'main');
+	c.set('xpon', xsec, 'pon-device');
+	c.set('xpon', xsec, 'device', '0');
+	c.set('xpon', xsec, 'netdev', 'pon0');
+	c.set('xpon', xsec, 'mode', target_mode);
+	c.set('xpon', xsec, 'omci_permissive', (p.permissive == '0') ? '0' : '1');
+	c.set('xpon', xsec, 'omci_fake', (p.fake_omci == '1') ? '1' : '0');
+	c.set('xpon', xsec, 'dying_gasp', (p.dying_gasp == '0') ? '0' : '1');
+	for (let k in keys(ISP_TO_XPON_V2_KEY)) {
 		let src_k = (k == 'password') ? 'gpon_password' : k;
+		let dst_k = ISP_TO_XPON_V2_KEY[k];
 		let v = non_empty_str(p[src_k]);
-		if (k == 'olt_profile' && !v && mode != 'epon')
+		if (k == 'olt_profile' && !v && target_mode != 'epon')
 			v = 'auto';
-		else if (k == 'olt_profile_force' && !v && mode != 'epon')
+		else if (k == 'olt_profile_force' && !v && target_mode != 'epon')
 			v = 'unspecified';
-		set_or_del(c, 'xpon', 'main', k, v);
+		set_or_del(c, 'xpon', xsec, dst_k, v);
 	}
+	if (target_mode == 'epon' && (non_empty_str(p.epon_oui) || non_empty_str(p.ctc_model) ||
+	    non_empty_str(p.ctc_hw_ver) || non_empty_str(p.ctc_sw_ver) || non_empty_str(p.ctc_fw_ver)))
+		c.set('xpon', xsec, 'ctc_extension', '1');
+	else if (target_mode != 'epon')
+		c.set('xpon', xsec, 'ctc_extension', '0');
 	c.commit('xpon');
 	let xpon_res = exec_json("ubus call xpon.agent apply '{}' 2>/dev/null");
 	if (!xpon_res)
 		xpon_res = { ok: false, error: 'xpon.agent apply failed or returned invalid json' };
+	else if (xpon_res.ok == null && xpon_res.success != null)
+		xpon_res.ok = (xpon_res.success == true);
+
+	if (p.xpon_enabled == '0')
+		exec_capture('ip link set pon0 down 2>/dev/null');
+	else
+		exec_capture('ip link set pon0 up 2>/dev/null');
 
 	/* 3. Apply Layer 2: Network (/etc/config/network) & Firewall (/etc/config/firewall) */
 	let old_net_routes = [];
@@ -847,7 +919,7 @@ function isp_apply(id) {
 	});
 	for (let rn in old_net_routes)
 		c.delete('network', rn);
-	for (let sname in [ 'isp_wan_vlan', 'isp_voip_vlan', 'voip' ]) {
+	for (let sname in [ 'isp_pon_dev', 'isp_wan_vlan', 'isp_voip_vlan', 'voip' ]) {
 		if (c.get_all('network', sname))
 			c.delete('network', sname);
 	}
@@ -872,6 +944,13 @@ function isp_apply(id) {
 					br_ports[length(br_ports)] = bp;
 			}
 		}
+	}
+
+	let pon_mac = valid_mac(p.pon_mac);
+	if (pon_mac) {
+		c.set('network', 'isp_pon_dev', 'device');
+		c.set('network', 'isp_pon_dev', 'name', 'pon0');
+		c.set('network', 'isp_pon_dev', 'macaddr', pon_mac);
 	}
 
 	let wan_dev = 'pon0';

@@ -113,7 +113,7 @@ return view.extend({
 			rows([
 				[_('Model / Kernel'), (hw.model || '-') + ' / ' + (hw.kernel || '-')],
 				[_('CPU Freq / Governor / Boost'), ((hw.cpu && hw.cpu.cur_khz ? hw.cpu.cur_khz / 1000 : '-') + ' / ' + (hw.cpu && hw.cpu.max_khz ? hw.cpu.max_khz / 1000 : '-') + ' MHz (' + (hw.cpu && hw.cpu.governor || '-') + ', boost=' + (hw.cpu && hw.cpu.boost ? 'ON' : 'OFF') + ')')],
-				[_('DDR DRAM (airoha-dramc)'), hw.dram && hw.dram.dram_type ? (hw.dram.dram_type + ' ' + (hw.dram.dram_data_rate || '-') + ' MT/s, ' + (hw.dram.dram_size || '-') + ', ranks=' + (hw.dram.rank_count || '-') + ', ch=' + (hw.dram.channel_count || '-')) : '-'],
+				[_('DDR DRAM (airoha-dramc)'), hw.dram && hw.dram.dram_type ? (hw.dram.dram_type + ' ' + (hw.dram.dram_data_rate || '-') + ' MT/s' + (hw.dram.frequency ? ' (' + Math.round(Number(hw.dram.frequency) / 1000000) + ' MHz)' : '') + ', ' + (hw.dram.dram_size ? Math.round(Number(hw.dram.dram_size) / 1048576) + ' MiB' : '-') + ', ch=' + (hw.dram.channel_count || '-')) : '-'],
 				[_('GDMA / Watchdog'), (hw.gdma_channels || 0) + ' channels / ' + ((hw.watchdog && hw.watchdog.status) || '-') + ' (' + ((hw.watchdog && hw.watchdog.timeout) || '-') + 's)'],
 				[_('Factory MAC / SN / Zone'), (misc.mac || '-') + ' / ' + (misc.sn || '-') + ' / ' + (misc.zone || '-')],
 				[_('Calibration Check'), 'BoB=' + misc.en7571_bob_valid + ', MT7592=' + misc.mt7592_eeprom_valid + ', MT7663=' + misc.mt7663_eeprom_valid],

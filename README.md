@@ -47,7 +47,7 @@ All upstream commit histories and authors are preserved verbatim:
 - **Hardened U-Boot `2026.07`:** Read-only `misc`, persistent `64 KiB` `u-boot-env`, `bootlimit=3` + `altbootcmd` recovery menu, Reset-button recovery, `bin2mac` factory MAC, and TFTP/YMODEM size & magic validation.
 - **Full EN7528 SoC Acceleration:**
   - `1.0 GHz` CPU boost enabled by default (`ondemand`)
-  - `40 MHz` SPI NOR flash clock
+  - `25 MHz` SPI NOR flash clock (EN7528 CHIP-SCU `SPI_DIV` `0x11c` fixed; `40 MHz` DTS max cap)
   - **GDMA 8-channel memcpy** verified `9,600/9,600` (`0` failures) via `dmatest.ko`
   - **EIP-93 crypto engine** (`cbc(aes)`, `sha256`, `authenc(hmac(sha256),cbc(aes))`) with built-in CBC/DES fallbacks & 3-mode verification benchmark
   - **DDR3 DRAMC telemetry** (`900 MT/s`, `450 MHz`, `256 MiB`, `1` channel)

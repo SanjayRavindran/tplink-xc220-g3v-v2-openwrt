@@ -907,21 +907,25 @@ static int cmd_diag(int as_json, const char *dbg_override)
 	int has_bob = (load_bob_source("auto", dbg_override, bob, &blen, &meta) == 0);
 
 	char fe_valid[32] = "-", fe_src[32] = "-", fe_proto[32] = "-", fe_magic[32] = "-";
-	DIR *fed = opendir("/sys/class/optical_frontend");
-	if (fed) {
+	const char *fe_roots[2] = { "/sys/class/bob", "/sys/class/optical_frontend" };
+	for (int ri = 0; ri < 2; ri++) {
+		DIR *fed = opendir(fe_roots[ri]);
+		if (!fed) continue;
+		int found = 0;
 		struct dirent *de;
 		while ((de = readdir(fed)) != NULL) {
 			if (de->d_name[0] == '.') continue;
-			char base[300];
-			snprintf(base, sizeof(base), "/sys/class/optical_frontend/%s", de->d_name);
-			char p[360];
+			char base[300], p[360];
+			snprintf(base, sizeof(base), "%s/%s", fe_roots[ri], de->d_name);
 			snprintf(p, sizeof(p), "%s/bob/valid", base); if (read_first_line(p, fe_valid, sizeof(fe_valid)) != 0) { snprintf(p, sizeof(p), "%s/valid", base); read_first_line(p, fe_valid, sizeof(fe_valid)); }
 			snprintf(p, sizeof(p), "%s/bob/source", base); if (read_first_line(p, fe_src, sizeof(fe_src)) != 0) { snprintf(p, sizeof(p), "%s/source", base); read_first_line(p, fe_src, sizeof(fe_src)); }
-			snprintf(p, sizeof(p), "%s/protocol", base); read_first_line(p, fe_proto, sizeof(fe_proto));
+			snprintf(p, sizeof(p), "%s/mode", base); if (read_first_line(p, fe_proto, sizeof(fe_proto)) != 0) { snprintf(p, sizeof(p), "%s/protocol", base); read_first_line(p, fe_proto, sizeof(fe_proto)); }
 			snprintf(p, sizeof(p), "%s/bob/magic", base); if (read_first_line(p, fe_magic, sizeof(fe_magic)) != 0) { snprintf(p, sizeof(p), "%s/magic", base); read_first_line(p, fe_magic, sizeof(fe_magic)); }
+			found = 1;
 			break;
 		}
 		closedir(fed);
+		if (found) break;
 	}
 
 	char temp_s[32] = "", vcc_s[32] = "", bias_s[32] = "", tx_s[32] = "", rx_s[32] = "";
