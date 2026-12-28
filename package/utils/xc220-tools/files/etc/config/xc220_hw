@@ -1,5 +1,7 @@
 config soc 'soc'
 	option cpu_boost '1'
+	option cpu_governor 'performance'
+	option rx_coalesce_us '40'
 	option irq_balance '1'
 	option hw_flow_offload '1'
 	option packet_steering '2'

@@ -14,13 +14,15 @@ set_irq_cpu() {
 
 start() {
 	config_load xc220_hw
-	local boost irq_bal hw_offload pkt_steer
+	local boost gov rx_coal irq_bal hw_offload pkt_steer
 	config_get_bool boost soc cpu_boost 1
+	config_get gov soc cpu_governor "performance"
+	config_get rx_coal soc rx_coalesce_us 40
 	config_get_bool irq_bal soc irq_balance 1
 	config_get_bool hw_offload soc hw_flow_offload 1
 	config_get pkt_steer soc packet_steering '2'
 
-	# 1. Global CPU boost (EN7528HU 900 MHz -> 1000 MHz)
+	# 1. Global CPU boost (EN7528HU 900 MHz -> 1000 MHz) & scaling governor
 	if [ -w /sys/devices/system/cpu/cpufreq/boost ]; then
 		if [ "$boost" -eq 1 ]; then
 			echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
@@ -28,8 +30,22 @@ start() {
 			echo 0 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
 		fi
 	fi
+	if [ -n "$gov" ] && [ -w /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]; then
+		if grep -qw "$gov" /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors 2>/dev/null; then
+			echo "$gov" > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || true
+		fi
+	fi
 
-	# 2. Distribute EN7528 hardware IRQs across all 4 MIPS 1004Kc VPEs
+	# 2. Tune RX IRQ coalescing on eth0/pon0 (lower latency, keeps 16-frame NAPI batching)
+	if command -v ethtool >/dev/null 2>&1; then
+		case "$rx_coal" in ''|*[!0-9]*) rx_coal=40 ;; esac
+		if [ "$rx_coal" -gt 0 ]; then
+			ethtool -C eth0 rx-usecs "$rx_coal" >/dev/null 2>&1 || true
+			ethtool -C pon0 rx-usecs "$rx_coal" >/dev/null 2>&1 || true
+		fi
+	fi
+
+	# 3. Distribute EN7528 hardware IRQs across all 4 MIPS 1004Kc VPEs
 	if [ "$irq_bal" -eq 1 ]; then
 		set_irq_cpu "airoha_eth-0\.0$" 1
 		set_irq_cpu "airoha_eth-0\.1$" 2
@@ -46,7 +62,7 @@ start() {
 		set_irq_cpu "1fbd0000\.pcm$" 8
 	fi
 
-	# 3. Ensure PPE HW flow offload & SMP packet steering match xc220_hw.soc
+	# 4. Ensure PPE HW flow offload & SMP packet steering match xc220_hw.soc
 	if [ "$hw_offload" -eq 1 ]; then
 		local fo foh
 		fo=$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)
@@ -71,12 +87,17 @@ start() {
 		fi
 	fi
 
-	# 4. Enable bridge IGMP snooping on br-lan
+	# 5. Apply TCP BBR & network performance sysctls
+	if [ -r /etc/sysctl.d/99-xc220-perf.conf ]; then
+		sysctl -p /etc/sysctl.d/99-xc220-perf.conf >/dev/null 2>&1 || true
+	fi
+
+	# 6. Enable bridge IGMP snooping on br-lan
 	if [ -w /sys/class/net/br-lan/bridge/multicast_snooping ]; then
 		echo 1 > /sys/class/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
 	fi
 
-	# 5. Sync front-panel Wi-Fi & WAN LEDs
+	# 7. Sync front-panel Wi-Fi & WAN LEDs
 	[ -x /etc/hotplug.d/net/90-xc220-wlan-led ] && /etc/hotplug.d/net/90-xc220-wlan-led >/dev/null 2>&1 || true
 }
 

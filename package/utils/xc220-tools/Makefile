@@ -70,7 +70,7 @@ define Build/Compile
 endef
 
 define Package/xc220-tools/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/hotplug.d/iface $(1)/etc/hotplug.d/net
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/sysctl.d $(1)/etc/hotplug.d/iface $(1)/etc/hotplug.d/net
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-fxs $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-sipd $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/xc220-loopd $(1)/usr/sbin/
@@ -91,6 +91,7 @@ define Package/xc220-tools/install
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/90-xc220-wan-led $(1)/etc/hotplug.d/iface/
 	$(INSTALL_BIN) ./files/etc/hotplug.d/net/90-xc220-wlan-led $(1)/etc/hotplug.d/net/
 	$(INSTALL_BIN) ./files/etc/uci-defaults/95-xc220-soc-tune $(1)/etc/uci-defaults/
+	$(INSTALL_DATA) ./files/etc/sysctl.d/99-xc220-perf.conf $(1)/etc/sysctl.d/
 endef
 
 define Package/luci-app-xc220/install
