@@ -1,0 +1,54 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=10
+USE_PROCD=1
+
+. /lib/functions/network.sh
+
+start_service() {
+	config_load xc220_voip
+	local enabled server port outbound_proxy username auth_user password display local_port rtp_port codec dial_to iface reg_exp ka dev
+	config_get_bool enabled sip enabled 0
+	[ "$enabled" -eq 1 ] || return 0
+	config_get server sip server ""
+	config_get username sip username ""
+	[ -n "$server" ] && [ -n "$username" ] || return 0
+	config_get port sip port 5060
+	config_get outbound_proxy sip outbound_proxy ""
+	config_get auth_user sip auth_user ""
+	config_get password sip password ""
+	config_get display sip display_name "XC220-FXS1"
+	config_get local_port sip local_port 5060
+	config_get rtp_port sip rtp_port 10000
+	config_get codec sip codec "pcma"
+	config_get dial_to sip dial_timeout 4
+	config_get iface sip interface ""
+	config_get reg_exp sip reg_expires 180
+	config_get ka sip keepalive_interval 30
+
+	dev=""
+	if [ -n "$iface" ]; then
+		network_get_device dev "$iface"
+		[ -n "$dev" ] || dev="$iface"
+	fi
+
+	procd_open_instance
+	procd_set_param command /usr/sbin/xc220-sipd \
+		-s "$server" -p "$port" -u "$username" -P "$password" \
+		-n "$display" -l "$local_port" -r "$rtp_port" -c "$codec" \
+		-T "$dial_to" -e "$reg_exp" -k "$ka"
+	[ -n "$outbound_proxy" ] && procd_append_param command -O "$outbound_proxy"
+	[ -n "$auth_user" ] && procd_append_param command -A "$auth_user"
+	[ -n "$dev" ] && procd_append_param command -I "$dev"
+	procd_set_param respawn
+	procd_close_instance
+}
+
+service_triggers() {
+	local iface
+	config_load xc220_voip
+	config_get iface sip interface ""
+	procd_add_reload_trigger "xc220_voip"
+	[ -n "$iface" ] && procd_add_reload_interface_trigger "$iface"
+}

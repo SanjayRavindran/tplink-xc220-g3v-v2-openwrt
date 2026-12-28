@@ -1,0 +1,41 @@
+{
+	"admin/xpon/isp": {
+		"title": "ISP Profiles",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "xc220/isp"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-xc220"
+			]
+		}
+	},
+	"admin/status/xc220": {
+		"title": "XC220 Hardware",
+		"order": 85,
+		"action": {
+			"type": "view",
+			"path": "xc220/hardware"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-xc220"
+			]
+		}
+	},
+	"admin/services/xc220_voip": {
+		"title": "FXS1 VoIP & HW QoS",
+		"order": 86,
+		"action": {
+			"type": "view",
+			"path": "xc220/voip"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-xc220"
+			]
+		}
+	}
+}

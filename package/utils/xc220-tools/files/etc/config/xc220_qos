@@ -1,0 +1,8 @@
+config global 'global'
+	option enabled '0'
+	option ifname 'eth0'
+	option mode 'ets'
+	option rate_kbps '1000000'
+	option quantum_voip '1500'
+	option quantum_video '1500'
+	option quantum_data '1500'

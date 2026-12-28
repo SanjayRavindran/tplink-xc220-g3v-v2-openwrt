@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+
+START=93
+STOP=10
+
+start() {
+	/usr/sbin/xc220ctl qos apply >/dev/null 2>&1 || true
+}
+
+stop() {
+	/usr/sbin/xc220ctl qos clear >/dev/null 2>&1 || true
+}
+
+reload() {
+	start
+}

@@ -1,0 +1,11 @@
+#!/bin/sh
+[ "$(uci -q get firewall.@defaults[0].flow_offloading)" = "1" ] || {
+	uci set firewall.@defaults[0].flow_offloading='1'
+	uci set firewall.@defaults[0].flow_offloading_hw='1'
+	uci commit firewall
+}
+[ "$(uci -q get network.globals.packet_steering)" = "2" ] || {
+	uci set network.globals.packet_steering='2'
+	uci commit network
+}
+exit 0

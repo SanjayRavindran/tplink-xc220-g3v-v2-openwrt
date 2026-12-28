@@ -1,0 +1,122 @@
+#!/usr/bin/ucode
+'use strict';
+
+import * as fs from 'fs';
+
+function shell_quote(s) {
+	return `'${replace(`${s || ''}`, /'/g, "'\\''")}'`;
+}
+
+function run_ctl(cmd) {
+	let p = fs.popen(`/usr/sbin/xc220ctl --json ${cmd}`, 'r');
+	if (!p)
+		return { ok: false, error: 'popen failed' };
+	let out = p.read('all') || '{}';
+	p.close();
+	try {
+		return json(out);
+	} catch (e) {
+		return { ok: false, raw: trim(out) };
+	}
+}
+
+function valid_bob_kv(s) {
+	return match(s || '', /^(iav|imod|pav|erc|delay|t0c|t1c|rx_los|rx_sd|loop|profile|kt_switch)=[A-Za-z0-9_.:-]+$/);
+}
+
+function valid_isp_id(s) {
+	return s != null && match(`${s}`, /^[A-Za-z0-9_]+$/) != null && length(`${s}`) <= 48;
+}
+
+if (ARGV[0] == 'list') {
+	printf('%J\n', {
+		hw: {},
+		optics: {},
+		switch: {},
+		offload: {},
+		fxs: {},
+		bob: {},
+		bob_diag: {},
+		fxs_ring: { enable: 1 },
+		pon_filter_apply: {},
+		qos_apply: {},
+		bob_tx_cal: {},
+		bob_tx_rearm: {},
+		bob_set: { kv: '', save_override: 0 },
+		isp_list: {},
+		isp_status: {},
+		isp_apply: { id: '' },
+		isp_clone: { src: '', dst: '', name: '' },
+		isp_capture: { id: '', name: '' },
+		isp_delete: { id: '' }
+	});
+} else if (ARGV[0] == 'call') {
+	let method = ARGV[1];
+	let stdin_data = fs.stdin.read('all') || '{}';
+	let params = {};
+	try { params = json(stdin_data); } catch (e) {}
+
+	if (method == 'hw')
+		printf('%J\n', run_ctl('hw'));
+	else if (method == 'optics')
+		printf('%J\n', run_ctl('optics'));
+	else if (method == 'switch')
+		printf('%J\n', run_ctl('switch'));
+	else if (method == 'offload')
+		printf('%J\n', run_ctl('offload'));
+	else if (method == 'fxs')
+		printf('%J\n', run_ctl('fxs'));
+	else if (method == 'bob')
+		printf('%J\n', run_ctl('bob dump'));
+	else if (method == 'bob_diag')
+		printf('%J\n', run_ctl('bob diag'));
+	else if (method == 'fxs_ring')
+		printf('%J\n', run_ctl(params.enable ? 'fxs ring on' : 'fxs ring off'));
+	else if (method == 'pon_filter_apply')
+		printf('%J\n', run_ctl('pon-filter apply'));
+	else if (method == 'qos_apply')
+		printf('%J\n', run_ctl('qos apply'));
+	else if (method == 'bob_tx_cal')
+		printf('%J\n', run_ctl('bob tx-cal'));
+	else if (method == 'bob_tx_rearm')
+		printf('%J\n', run_ctl('bob tx-rearm'));
+	else if (method == 'bob_set') {
+		let kv = params.kv;
+		if (!valid_bob_kv(kv)) {
+			printf('%J\n', { ok: false, error: 'invalid or disallowed bob parameter' });
+		} else {
+			let extra = params.save_override ? '--apply-live --save-override' : '--apply-live';
+			printf('%J\n', run_ctl(`bob set ${extra} ${kv}`));
+		}
+	} else if (method == 'isp_list') {
+		printf('%J\n', run_ctl('isp list'));
+	} else if (method == 'isp_status') {
+		printf('%J\n', run_ctl('isp status'));
+	} else if (method == 'isp_apply') {
+		if (!valid_isp_id(params.id))
+			printf('%J\n', { ok: false, error: 'invalid profile id' });
+		else
+			printf('%J\n', run_ctl(`isp apply ${params.id}`));
+	} else if (method == 'isp_clone') {
+		if (!valid_isp_id(params.src) || !valid_isp_id(params.dst)) {
+			printf('%J\n', { ok: false, error: 'invalid profile id' });
+		} else {
+			let extra = (params.name != null && trim(`${params.name}`) != '') ? ` ${shell_quote(params.name)}` : '';
+			printf('%J\n', run_ctl(`isp clone ${params.src} ${params.dst}${extra}`));
+		}
+	} else if (method == 'isp_capture') {
+		if (!valid_isp_id(params.id)) {
+			printf('%J\n', { ok: false, error: 'invalid profile id' });
+		} else {
+			let extra = (params.name != null && trim(`${params.name}`) != '') ? ` ${shell_quote(params.name)}` : '';
+			printf('%J\n', run_ctl(`isp capture ${params.id}${extra}`));
+		}
+	} else if (method == 'isp_delete') {
+		if (!valid_isp_id(params.id))
+			printf('%J\n', { ok: false, error: 'invalid profile id' });
+		else
+			printf('%J\n', run_ctl(`isp delete ${params.id}`));
+	} else {
+		printf('%J\n', { error: 'unknown method' });
+	}
+}

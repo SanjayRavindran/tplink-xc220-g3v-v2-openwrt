@@ -1,0 +1,17 @@
+config soc 'soc'
+	option cpu_boost '1'
+	option irq_balance '1'
+	option hw_flow_offload '1'
+	option packet_steering '2'
+
+config loopd 'loopd'
+	option enabled '1'
+	option interfaces 'lan1,lan2,lan3,lan4'
+	option interval '3'
+	option action 'monitor'
+	option recover_sec '60'
+
+config pon_filter 'pon_filter'
+	option enabled '0'
+	option mode 'blacklist'
+	option ifname 'pon0'

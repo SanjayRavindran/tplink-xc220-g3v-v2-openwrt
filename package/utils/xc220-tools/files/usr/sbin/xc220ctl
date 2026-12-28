@@ -1,0 +1,1240 @@
+#!/usr/bin/ucode
+'use strict';
+
+import * as fs from 'fs';
+import * as uci from 'uci';
+
+function readfile_trim(path) {
+	let data = fs.readfile(path);
+	return data != null ? trim(data) : null;
+}
+
+function exec_capture(cmd) {
+	let p = fs.popen(cmd, 'r');
+	if (!p)
+		return { code: -1, out: '' };
+	let out = p.read('all') || '';
+	let rc = p.close();
+	return { code: rc, out: trim(out) };
+}
+
+function exec_json(cmd) {
+	let r = exec_capture(cmd);
+	if (!r.out)
+		return null;
+	try {
+		return json(r.out);
+	} catch (e) {
+		return null;
+	}
+}
+
+function list_dir(path) {
+	let entries = fs.lsdir(path);
+	return entries ? sort(entries) : [];
+}
+
+function get_hw_info() {
+	let cpu = {};
+	let cpudir = '/sys/devices/system/cpu/cpufreq/policy0';
+	if (fs.stat(cpudir)) {
+		cpu.cur_khz = int(readfile_trim(cpudir + '/scaling_cur_freq') || 0);
+		cpu.min_khz = int(readfile_trim(cpudir + '/scaling_min_freq') || 0);
+		cpu.max_khz = int(readfile_trim(cpudir + '/scaling_max_freq') || 0);
+		cpu.governor = readfile_trim(cpudir + '/scaling_governor');
+		cpu.available_governors = split(readfile_trim(cpudir + '/scaling_available_governors') || '', ' ');
+		cpu.boost = int(readfile_trim('/sys/devices/system/cpu/cpufreq/boost') || 0);
+		cpu.boost_frequencies = readfile_trim(cpudir + '/scaling_boost_frequencies') || '';
+	}
+
+	let dram = {};
+	let dramdir = '/sys/devices/platform/soc/1fb20000.memory-controller';
+	for (let attr in [ 'dram_type', 'dram_data_rate', 'frequency', 'dram_size', 'channel_count', 'rank_count', 'rank_sizes' ]) {
+		let v = readfile_trim(`${dramdir}/${attr}`);
+		if (v != null && v != '')
+			dram[attr] = v;
+	}
+
+	let c = uci.cursor();
+	let offload_cfg = {
+		flow_offloading: c.get('firewall', '@defaults[0]', 'flow_offloading') || '0',
+		flow_offloading_hw: c.get('firewall', '@defaults[0]', 'flow_offloading_hw') || '0',
+		packet_steering: c.get('network', 'globals', 'packet_steering') || '0',
+		ppe_foe_entries: 16384
+	};
+
+	let irq_affinity = {};
+	let intr_raw = readfile_trim('/proc/interrupts') || '';
+	for (let ln in split(intr_raw, '\n')) {
+		let m = match(trim(ln), /^([0-9]+):.* (airoha_eth-[0-9]+\.[0-9]+|mt7603e|mt7615e|1fb30000\.dma-controller|1fb70000\.crypto|1fbd0000\.pcm)$/);
+		if (m)
+			irq_affinity[m[2]] = { irq: int(m[1]), mask: readfile_trim(`/proc/irq/${m[1]}/smp_affinity`) || '' };
+	}
+
+	let wdt = exec_json('ubus call system watchdog 2>/dev/null') || {};
+	let gdma_sum = readfile_trim('/sys/kernel/debug/dmaengine/summary') || '';
+	let gm = match(gdma_sum, /number of channels: ([0-9]+)/);
+	let gdma_channels = gm ? int(gm[1]) : 0;
+
+	let meminfo = readfile_trim('/proc/meminfo') || '';
+	let mem = {};
+	for (let ln in split(meminfo, '\n')) {
+		let m = match(ln, /^(\w+):\s+(\d+)\s+kB/);
+		if (m && (m[1] == 'MemTotal' || m[1] == 'MemAvailable' || m[1] == 'MemFree'))
+			mem[m[1]] = int(m[2]);
+	}
+
+	let loadavg = readfile_trim('/proc/loadavg');
+	let uptime_s = split(readfile_trim('/proc/uptime') || '0', /\s+/)[0];
+
+	let radios = [];
+	for (let phy in list_dir('/sys/class/ieee80211')) {
+		let modlink = fs.readlink(`/sys/class/ieee80211/${phy}/device/driver`);
+		radios[length(radios)] = {
+			phy: phy,
+			driver: modlink ? replace(modlink, /^.*\//, '') : 'unknown',
+			addresses: readfile_trim(`/sys/class/ieee80211/${phy}/macaddress`)
+		};
+	}
+
+	let misc = exec_json('/usr/sbin/xc220-hw-helper misc-info 2>/dev/null') || {};
+	let crypto = exec_json('/usr/sbin/xc220-hw-helper crypto-bench --bytes 262144 2>/dev/null') || {};
+
+	return {
+		board: readfile_trim('/tmp/sysinfo/board_name') || 'tplink,xc220-g3v',
+		model: readfile_trim('/tmp/sysinfo/model') || 'TP-Link XC220-G3v v2',
+		kernel: readfile_trim('/proc/sys/kernel/osrelease'),
+		uptime_sec: +uptime_s,
+		loadavg: loadavg,
+		cpu: cpu,
+		dram: dram,
+		offload_config: offload_cfg,
+		irq_affinity: irq_affinity,
+		watchdog: wdt,
+		gdma_channels: gdma_channels,
+		memory_kb: mem,
+		radios: radios,
+		misc: misc,
+		crypto: crypto
+	};
+}
+
+function get_optics_info() {
+	let hwmon_list = [];
+	for (let hm in list_dir('/sys/class/hwmon')) {
+		let base = `/sys/class/hwmon/${hm}`;
+		let name = readfile_trim(`${base}/name`);
+		let item = {
+			hwmon: hm,
+			name: name,
+			temp_mc: readfile_trim(`${base}/temp1_input`),
+			vcc_mv: readfile_trim(`${base}/in0_input`),
+			bias_ma: readfile_trim(`${base}/curr1_input`),
+			tx_power_uw: readfile_trim(`${base}/power1_input`),
+			rx_power_uw: readfile_trim(`${base}/power2_input`),
+			tx_alarm_max: readfile_trim(`${base}/power1_max_alarm`),
+			rx_alarm_min: readfile_trim(`${base}/power2_min_alarm`)
+		};
+		for (let k in ['tx_power_uw', 'rx_power_uw']) {
+			if (item[k] != null && int(item[k]) > 0) {
+				let dbm = 10.0 * math_log10(int(item[k]) / 1000.0);
+				item[replace(k, '_uw', '_dbm')] = sprintf('%.2f', dbm);
+			}
+		}
+		hwmon_list[length(hwmon_list)] = item;
+	}
+
+	let frontend = {};
+	for (let fe in list_dir('/sys/class/optical_frontend')) {
+		let b = `/sys/class/optical_frontend/${fe}`;
+		frontend[fe] = {
+			vendor: readfile_trim(`${b}/vendor`),
+			model: readfile_trim(`${b}/model`),
+			type: readfile_trim(`${b}/type`),
+			protocol: readfile_trim(`${b}/protocol`),
+			supported_protocols: readfile_trim(`${b}/supported_protocols`),
+			alarms: readfile_trim(`${b}/alarms`),
+			bob_valid: readfile_trim(`${b}/bob/valid`) ?? readfile_trim(`${b}/valid`),
+			bob_source: readfile_trim(`${b}/bob/source`) ?? readfile_trim(`${b}/source`),
+			bob_magic: readfile_trim(`${b}/bob/magic`) ?? readfile_trim(`${b}/magic`),
+			bob_chip_id: readfile_trim(`${b}/bob/chip_id`) ?? readfile_trim(`${b}/chip_id`),
+			bob_profile: readfile_trim(`${b}/bob/profile`) ?? readfile_trim(`${b}/profile`)
+		};
+	}
+
+	let xpon = {};
+	for (let xp in list_dir('/sys/class/xpon')) {
+		let b = `/sys/class/xpon/${xp}`;
+		xpon[xp] = {
+			mode: readfile_trim(`${b}/mode`),
+			state: readfile_trim(`${b}/state`),
+			oam_state: readfile_trim(`${b}/oam/state`)
+		};
+	}
+
+	return {
+		hwmon: hwmon_list,
+		optical_frontend: frontend,
+		xpon: xpon
+	};
+}
+
+function math_log10(x) {
+	/* ln(x)/ln(10) without external math import dependency across minimal builds */
+	if (x <= 0)
+		return -99.99;
+	let y = 0.0;
+	while (x >= 10.0) { x /= 10.0; y += 1.0; }
+	while (x < 1.0)   { x *= 10.0; y -= 1.0; }
+	/* Newton / series ln(x) on [1,10) */
+	let z = (x - 1.0) / (x + 1.0);
+	let z2 = z * z;
+	let lnx = 2.0 * (z + z*z2/3.0 + z*z2*z2/5.0 + z*z2*z2*z2/7.0 + z*z2*z2*z2*z2/9.0);
+	return y + lnx / 2.302585092994046;
+}
+
+function get_switch_info() {
+	let ports = [];
+	for (let p in ['lan1', 'lan2', 'lan3', 'lan4']) {
+		let base = `/sys/class/net/${p}`;
+		if (!fs.stat(base))
+			continue;
+		ports[length(ports)] = {
+			ifname: p,
+			operstate: readfile_trim(`${base}/operstate`),
+			carrier: int(readfile_trim(`${base}/carrier`) || 0) == 1,
+			speed: int(readfile_trim(`${base}/speed`) || 0),
+			duplex: readfile_trim(`${base}/duplex`),
+			rx_bytes: int(readfile_trim(`${base}/statistics/rx_bytes`) || 0),
+			tx_bytes: int(readfile_trim(`${base}/statistics/tx_bytes`) || 0),
+			rx_errors: int(readfile_trim(`${base}/statistics/rx_errors`) || 0),
+			tx_errors: int(readfile_trim(`${base}/statistics/tx_errors`) || 0)
+		};
+	}
+	let loopd = null;
+	let ld = readfile_trim('/var/run/xc220-loopd.json');
+	if (ld) {
+		try { loopd = json(ld); } catch (e) {}
+	}
+	return { ports: ports, loopd: loopd };
+}
+
+function summarize_tc_qdisc(raw) {
+	if (!raw)
+		return '';
+	let out = [];
+	let counts = {};
+	let skip_sub = false;
+	for (let line in split(raw, '\n')) {
+		let m = match(line, /^qdisc fq_codel 0: (dev ([^ ]+) )?parent :/);
+		if (m) {
+			let d = m[2] || 'dev';
+			counts[d] = (counts[d] || 0) + 1;
+			skip_sub = true;
+			continue;
+		}
+		if (skip_sub) {
+			if (match(line, /^(\s|Sent |backlog |maxpacket |new_flows_len )/))
+				continue;
+			skip_sub = false;
+		}
+		let t = trim(line);
+		if (t != '')
+			push(out, line);
+	}
+	for (let d, n in counts)
+		push(out, `(${d}: ${n} default fq_codel TX queues omitted)`);
+	return join('\n', out);
+}
+
+function get_offload_info() {
+	let ppe_entries = readfile_trim('/sys/kernel/debug/ppe/entries');
+	let entry_count = ppe_entries ? length(split(ppe_entries, '\n')) : 0;
+	let ppe_bind = readfile_trim('/sys/kernel/debug/ppe/bind');
+	let bind_count = ppe_bind ? length(split(ppe_bind, '\n')) : 0;
+
+	let weds = [];
+	for (let d in list_dir('/sys/kernel/debug')) {
+		if (match(d, /^wed\d+/)) {
+			let txinfo = readfile_trim(`/sys/kernel/debug/${d}/txinfo`);
+			weds[length(weds)] = {
+				instance: d,
+				txinfo_present: txinfo != null,
+				txinfo_preview: txinfo ? substr(txinfo, 0, 512) : null
+			};
+		}
+	}
+
+	let qdisc = summarize_tc_qdisc(exec_capture('tc qdisc show 2>/dev/null').out);
+	return {
+		ppe: { entries_lines: entry_count, bind_lines: bind_count },
+		wed: weds,
+		tc_qdisc: qdisc
+	};
+}
+
+function get_fxs_info() {
+	let info = exec_json('/usr/sbin/xc220-fxs --json info 2>/dev/null');
+	let state = exec_json('/usr/sbin/xc220-fxs --json state 2>/dev/null');
+	let stats = exec_json('/usr/sbin/xc220-fxs --json stats 2>/dev/null');
+	let sip = null;
+	let sf = readfile_trim('/var/run/xc220-sipd.json');
+	if (sf) {
+		try { sip = json(sf); } catch (e) {}
+	}
+	return {
+		device_present: fs.stat('/dev/en75xx-fxs0') != null,
+		info: info,
+		state: state,
+		stats: stats,
+		sipd: sip
+	};
+}
+
+function apply_pon_filter(action, arg) {
+	let c = uci.cursor();
+	if (action == 'clear') {
+		exec_capture('nft delete table bridge xc220_pon_filter 2>/dev/null');
+		return { ok: true, cleared: true };
+	}
+	if (action == 'add' && arg) {
+		c.load('xc220_hw');
+		let macs = c.get('xc220_hw', 'pon_filter', 'macs') || [];
+		if (type(macs) != 'array') macs = [ macs ];
+		if (!(lc(arg) in map(macs, lc)))
+			macs[length(macs)] = lc(arg);
+		c.set('xc220_hw', 'pon_filter', 'macs', macs);
+		c.commit('xc220_hw');
+	} else if (action == 'del' && arg) {
+		c.load('xc220_hw');
+		let macs = c.get('xc220_hw', 'pon_filter', 'macs') || [];
+		if (type(macs) != 'array') macs = [ macs ];
+		macs = filter(macs, (m) => lc(m) != lc(arg));
+		c.set('xc220_hw', 'pon_filter', 'macs', macs);
+		c.commit('xc220_hw');
+	}
+
+	c.load('xc220_hw');
+	let enabled = c.get('xc220_hw', 'pon_filter', 'enabled') == '1';
+	let mode = c.get('xc220_hw', 'pon_filter', 'mode') || 'blacklist';
+	let ifname = c.get('xc220_hw', 'pon_filter', 'ifname') || 'pon0';
+	let macs = c.get('xc220_hw', 'pon_filter', 'macs') || [];
+	if (type(macs) != 'array') macs = macs ? [ macs ] : [];
+
+	exec_capture('nft delete table bridge xc220_pon_filter 2>/dev/null');
+	if (!enabled || length(macs) == 0)
+		return { ok: true, active: false, mode: mode, macs: macs };
+
+	let rules = [
+		'add table bridge xc220_pon_filter',
+		`add chain bridge xc220_pon_filter forward { type filter hook forward priority -10; policy accept; }`
+	];
+	for (let mac in macs) {
+		if (!match(mac, /^[0-9a-fA-F:]{17}$/))
+			continue;
+		if (mode == 'whitelist') {
+			rules[length(rules)] = `add rule bridge xc220_pon_filter forward iifname "${ifname}" ether saddr ${mac} accept`;
+		} else {
+			rules[length(rules)] = `add rule bridge xc220_pon_filter forward iifname "${ifname}" ether saddr ${mac} drop`;
+			rules[length(rules)] = `add rule bridge xc220_pon_filter forward oifname "${ifname}" ether daddr ${mac} drop`;
+		}
+	}
+	if (mode == 'whitelist')
+		rules[length(rules)] = `add rule bridge xc220_pon_filter forward iifname "${ifname}" drop`;
+
+	let tmp = '/tmp/xc220_pon_filter.nft';
+	fs.writefile(tmp, join('\n', rules) + '\n');
+	let r = exec_capture(`nft -f ${tmp} 2>&1`);
+	return { ok: r.code == 0, active: r.code == 0, mode: mode, ifname: ifname, macs: macs, output: r.out };
+}
+
+function apply_qos(action) {
+	let c = uci.cursor();
+	c.load('xc220_qos');
+	let ifname = c.get('xc220_qos', 'global', 'ifname') || 'eth0';
+	let enabled = c.get('xc220_qos', 'global', 'enabled') == '1';
+	let mode = c.get('xc220_qos', 'global', 'mode') || 'ets';
+	let rate_kbps = int(c.get('xc220_qos', 'global', 'rate_kbps') || 1000000);
+
+	if (action == 'clear' || !enabled) {
+		exec_capture(`tc qdisc del dev ${ifname} root 2>/dev/null`);
+		return { ok: true, enabled: false, ifname: ifname };
+	}
+
+	exec_capture(`tc qdisc del dev ${ifname} root 2>/dev/null`);
+	let res;
+	if (mode == 'htb') {
+		res = exec_capture(
+			`tc qdisc replace dev ${ifname} root handle 1: htb default 30 offload && ` +
+			`tc class replace dev ${ifname} parent 1: classid 1:1 htb rate ${rate_kbps}kbit && ` +
+			`tc class replace dev ${ifname} parent 1:1 classid 1:10 htb rate ${int(rate_kbps/4)}kbit ceil ${rate_kbps}kbit prio 0 && ` +
+			`tc class replace dev ${ifname} parent 1:1 classid 1:20 htb rate ${int(rate_kbps/2)}kbit ceil ${rate_kbps}kbit prio 1 && ` +
+			`tc class replace dev ${ifname} parent 1:1 classid 1:30 htb rate ${int(rate_kbps/4)}kbit ceil ${rate_kbps}kbit prio 2`
+		);
+	} else {
+		let q0 = int(c.get('xc220_qos', 'global', 'quantum_voip') || 1500);
+		let q1 = int(c.get('xc220_qos', 'global', 'quantum_video') || 1500);
+		let q2 = int(c.get('xc220_qos', 'global', 'quantum_data') || 1500);
+		res = exec_capture(
+			`tc qdisc replace dev ${ifname} root handle 1: ets bands 4 strict 1 quanta ${q0} ${q1} ${q2}`
+		);
+	}
+	return {
+		ok: res.code == 0,
+		enabled: true,
+		mode: mode,
+		ifname: ifname,
+		qdisc: summarize_tc_qdisc(exec_capture(`tc qdisc show dev ${ifname} 2>/dev/null`).out),
+		output: res.out
+	};
+}
+
+function get_leds() {
+	let leds = [];
+	for (let l in list_dir('/sys/class/leds')) {
+		let b = `/sys/class/leds/${l}`;
+		leds[length(leds)] = {
+			name: l,
+			brightness: int(readfile_trim(`${b}/brightness`) || 0),
+			max_brightness: int(readfile_trim(`${b}/max_brightness`) || 255),
+			trigger: readfile_trim(`${b}/trigger`)
+		};
+	}
+	return { leds: leds };
+}
+
+
+/* ---- Multi-ISP One-Click Profile Manager ---- */
+
+const ISP_XPON_OPT_KEYS = [
+	'auto_dwell_sec', 'pon_mac', 'serial', 'vendor_id', 'equipment_id',
+	'hardware_version', 'software_version_0', 'software_version_1',
+	'password', 'omcc_version', 'onu_type', 'olt_profile',
+	'olt_profile_force', 'loid', 'loid_passwd', 'epon_oui',
+	'epon_vendor_info', 'ctc_model', 'ctc_hw_ver', 'ctc_sw_ver', 'ctc_fw_ver'
+];
+
+const ISP_PROFILE_KEYS = [
+	'name', 'notes',
+	'xpon_enabled', 'xpon_mode', 'auto_dwell_sec', 'pon_mac',
+	'serial', 'vendor_id', 'equipment_id', 'hardware_version',
+	'software_version_0', 'software_version_1', 'gpon_password',
+	'omcc_version', 'onu_type', 'olt_profile', 'olt_profile_force',
+	'permissive', 'fake_omci', 'dying_gasp',
+	'loid', 'loid_passwd', 'epon_oui', 'epon_vendor_info',
+	'ctc_model', 'ctc_hw_ver', 'ctc_sw_ver', 'ctc_fw_ver',
+	'wan_proto', 'wan_vlan', 'wan_vlan_pcp', 'wan_mac', 'wan_mtu',
+	'wan_pppoe_user', 'wan_pppoe_pass',
+	'wan_ipaddr', 'wan_netmask', 'wan_gateway', 'wan_dns', 'wan_ipv6',
+	'voip_enabled', 'voip_vlan', 'voip_vlan_pcp', 'voip_mac',
+	'voip_proto', 'voip_peerdns', 'voip_ipaddr', 'voip_netmask',
+	'voip_gateway', 'voip_routes',
+	'voip_sip_server', 'voip_sip_port', 'voip_outbound_proxy',
+	'voip_sip_user', 'voip_sip_auth_user', 'voip_sip_pass',
+	'voip_display_name', 'voip_local_port', 'voip_rtp_port',
+	'voip_codec', 'voip_dial_timeout', 'voip_reg_expires', 'voip_keepalive'
+];
+
+const ISP_SECRET_KEYS = [
+	'gpon_password', 'loid_passwd', 'wan_pppoe_pass', 'voip_sip_pass'
+];
+
+function valid_isp_id(id) {
+	return id != null && match(`${id}`, /^[A-Za-z0-9_]+$/) != null && length(`${id}`) <= 48;
+}
+
+function valid_vlan_id(v) {
+	if (v == null || `${v}` == '' || !match(`${v}`, /^[0-9]+$/))
+		return null;
+	let n = int(v);
+	return (n >= 1 && n <= 4094) ? n : null;
+}
+
+function valid_pcp(v) {
+	if (v == null || `${v}` == '' || !match(`${v}`, /^[0-7]$/))
+		return null;
+	return int(v);
+}
+
+function valid_mac(v) {
+	if (v == null || `${v}` == '')
+		return null;
+	let s = lc(trim(`${v}`));
+	return match(s, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) ? s : null;
+}
+
+function prefix_to_netmask(plen) {
+	let p = int(plen);
+	if (p < 0) p = 0;
+	if (p > 32) p = 32;
+	let octs = [];
+	for (let i = 0; i < 4; i++) {
+		if (p >= 8) {
+			octs[i] = 255;
+			p -= 8;
+		} else if (p > 0) {
+			octs[i] = (256 - (1 << (8 - p)));
+			p = 0;
+		} else {
+			octs[i] = 0;
+		}
+	}
+	return join('.', octs);
+}
+
+function parse_cidr(token) {
+	let t = trim(`${token || ''}`);
+	let m = match(t, /^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)(\/([0-9]+))?$/);
+	if (!m)
+		return null;
+	let prefix = (m[3] != null && m[3] != '') ? int(m[3]) : 32;
+	if (prefix < 0 || prefix > 32)
+		return null;
+	return { target: m[1], prefix: prefix, netmask: prefix_to_netmask(prefix) };
+}
+
+function non_empty_str(v) {
+	if (v == null)
+		return null;
+	if (type(v) == 'array')
+		return length(v) ? join(' ', v) : null;
+	let s = trim(`${v}`);
+	return s != '' ? s : null;
+}
+
+function mask_isp_profile(id, sec) {
+	let out = { id: id };
+	for (let k in ISP_PROFILE_KEYS) {
+		if (index(ISP_SECRET_KEYS, k) >= 0) {
+			out[`has_${k}`] = (sec[k] != null && `${sec[k]}` != '');
+		} else if (sec[k] != null && `${sec[k]}` != '') {
+			out[k] = sec[k];
+		}
+	}
+	return out;
+}
+
+function set_or_del(c, pkg, sec, opt, val) {
+	if (val != null && `${val}` != '')
+		c.set(pkg, sec, opt, `${val}`);
+	else
+		c.delete(pkg, sec, opt);
+}
+
+function split_tokens(s) {
+	let raw = trim(`${s || ''}`);
+	if (raw == '')
+		return [];
+	let parts = split(replace(raw, /[,\t\r\n]+/g, ' '), ' ');
+	let out = [];
+	for (let p in parts) {
+		let tp = trim(p);
+		if (tp != '')
+			out[length(out)] = tp;
+	}
+	return out;
+}
+
+function isp_list() {
+	let c = uci.cursor();
+	let active = c.get('xc220_isp', 'globals', 'active_profile') || '';
+	let profiles = [];
+	c.foreach('xc220_isp', 'profile', (s) => {
+		let id = s['.name'];
+		if (!valid_isp_id(id))
+			return;
+		let m = mask_isp_profile(id, s);
+		m.active = (id == active);
+		profiles[length(profiles)] = m;
+	});
+	return { ok: true, active_profile: active, profiles: profiles };
+}
+
+function isp_show(id) {
+	if (!valid_isp_id(id))
+		return { ok: false, error: 'invalid profile id' };
+	let c = uci.cursor();
+	let sec = c.get_all('xc220_isp', id);
+	if (!sec || sec['.type'] != 'profile')
+		return { ok: false, error: `profile '${id}' not found` };
+	let active = c.get('xc220_isp', 'globals', 'active_profile') || '';
+	let m = mask_isp_profile(id, sec);
+	m.active = (id == active);
+	return { ok: true, profile: m };
+}
+
+function isp_status() {
+	let c = uci.cursor();
+	let active = c.get('xc220_isp', 'globals', 'active_profile') || '';
+	let active_name = '';
+	if (active != '')
+		active_name = c.get('xc220_isp', active, 'name') || active;
+
+	let xpon_st = exec_json("ubus call xpon.agent status '{}' 2>/dev/null") || {};
+	let omci_st = exec_json("ubus call xpon.agent omci_status '{}' 2>/dev/null") || {};
+	let xcfg = c.get_all('xpon', 'main') || {};
+
+	let wan_st = exec_json('ubus call network.interface.wan status 2>/dev/null') || {};
+	let wan6_st = exec_json('ubus call network.interface.wan6 status 2>/dev/null') || {};
+	let voip_st = exec_json('ubus call network.interface.voip status 2>/dev/null') || {};
+	let sip_raw = readfile_trim('/var/run/xc220-sipd.json');
+	let sip_st = {};
+	if (sip_raw) {
+		try { sip_st = json(sip_raw); } catch (e) {}
+	}
+	let vcfg = c.get_all('xc220_voip', 'sip') || {};
+
+	return {
+		ok: true,
+		active_profile: active,
+		active_name: active_name,
+		xpon: {
+			enabled: xcfg.enabled == '1',
+			configured_mode: xcfg.mode || '',
+			mode: xpon_st.mode_name || xpon_st.mode || xcfg.mode || '',
+			state: xpon_st.state_name || xpon_st.link_state || xpon_st.state || '',
+			pon_mac: readfile_trim('/sys/class/net/pon0/address') || xcfg.pon_mac || '',
+			serial: xcfg.serial || omci_st.serial || '',
+			vendor_id: xcfg.vendor_id || '',
+			equipment_id: xcfg.equipment_id || '',
+			olt_profile: xcfg.olt_profile || '',
+			loid: xcfg.loid || '',
+			auto_state: xpon_st.auto_state || ''
+		},
+		wan: {
+			up: wan_st.up == true,
+			proto: wan_st.proto || c.get('network', 'wan', 'proto') || '',
+			device: wan_st.device || c.get('network', 'wan', 'device') || '',
+			l3_device: wan_st.l3_device || '',
+			uptime: wan_st.uptime || 0,
+			ipv4: wan_st['ipv4-address'] || [],
+			wan6_up: wan6_st.up == true,
+			ipv6: wan6_st['ipv6-address'] || [],
+			ipv6_prefix: wan6_st['ipv6-prefix'] || []
+		},
+		voip: {
+			enabled: vcfg.enabled == '1',
+			iface_up: voip_st.up == true,
+			iface_device: voip_st.device || c.get('network', 'voip', 'device') || '',
+			ipv4: voip_st['ipv4-address'] || [],
+			server: sip_st.server || vcfg.server || '',
+			server_ip: sip_st.server_ip || '',
+			outbound_proxy: sip_st.outbound_proxy || vcfg.outbound_proxy || '',
+			registered: sip_st.registered == true,
+			reg_status: sip_st.reg_status || 0,
+			call_state: sip_st.call_state || 'stopped'
+		}
+	};
+}
+
+function isp_clone(src_id, dst_id, new_name) {
+	if (!valid_isp_id(src_id) || !valid_isp_id(dst_id))
+		return { ok: false, error: 'invalid source or destination profile id' };
+	if (src_id == dst_id)
+		return { ok: false, error: 'destination id must differ from source id' };
+	let c = uci.cursor();
+	let src = c.get_all('xc220_isp', src_id);
+	if (!src || src['.type'] != 'profile')
+		return { ok: false, error: `source profile '${src_id}' not found` };
+	let existing = c.get_all('xc220_isp', dst_id);
+	if (existing)
+		return { ok: false, error: `profile '${dst_id}' already exists` };
+	c.set('xc220_isp', dst_id, 'profile');
+	for (let k in ISP_PROFILE_KEYS) {
+		if (src[k] != null)
+			c.set('xc220_isp', dst_id, k, src[k]);
+	}
+	if (new_name && trim(new_name) != '')
+		c.set('xc220_isp', dst_id, 'name', trim(new_name));
+	else
+		c.set('xc220_isp', dst_id, 'name', (src.name || src_id) + ' (Copy)');
+	c.commit('xc220_isp');
+	return { ok: true, cloned_from: src_id, id: dst_id };
+}
+
+function isp_delete(id) {
+	if (!valid_isp_id(id))
+		return { ok: false, error: 'invalid profile id' };
+	let c = uci.cursor();
+	let sec = c.get_all('xc220_isp', id);
+	if (!sec || sec['.type'] != 'profile')
+		return { ok: false, error: `profile '${id}' not found` };
+	c.delete('xc220_isp', id);
+	if ((c.get('xc220_isp', 'globals', 'active_profile') || '') == id) {
+		c.set('xc220_isp', 'globals', 'globals');
+		c.set('xc220_isp', 'globals', 'active_profile', '');
+	}
+	c.commit('xc220_isp');
+	return { ok: true, deleted: id };
+}
+
+function parse_vlan_from_dev(dev) {
+	let m = match(`${dev || ''}`, /^pon0\.([0-9]+)$/);
+	return m ? m[1] : '';
+}
+
+function isp_capture(dst_id, new_name) {
+	if (!valid_isp_id(dst_id))
+		return { ok: false, error: 'invalid profile id' };
+	let c = uci.cursor();
+	let xcfg = c.get_all('xpon', 'main') || {};
+	let wan = c.get_all('network', 'wan') || {};
+	let wan6 = c.get_all('network', 'wan6') || {};
+	let voip = c.get_all('network', 'voip') || {};
+	let vcfg = c.get_all('xc220_voip', 'sip') || {};
+
+	c.set('xc220_isp', dst_id, 'profile');
+	set_or_del(c, 'xc220_isp', dst_id, 'name', (new_name && trim(new_name) != '') ? trim(new_name) : `Captured (${dst_id})`);
+	set_or_del(c, 'xc220_isp', dst_id, 'notes', 'Captured from live router configuration');
+
+	set_or_del(c, 'xc220_isp', dst_id, 'xpon_enabled', xcfg.enabled || '0');
+	set_or_del(c, 'xc220_isp', dst_id, 'xpon_mode', xcfg.mode || 'gpon');
+	for (let k in ISP_XPON_OPT_KEYS) {
+		let dst_k = (k == 'password') ? 'gpon_password' : k;
+		set_or_del(c, 'xc220_isp', dst_id, dst_k, xcfg[k]);
+	}
+	set_or_del(c, 'xc220_isp', dst_id, 'permissive', xcfg.permissive || '1');
+	set_or_del(c, 'xc220_isp', dst_id, 'fake_omci', xcfg.fake_omci || '0');
+	set_or_del(c, 'xc220_isp', dst_id, 'dying_gasp', xcfg.dying_gasp || '1');
+
+	let wdev = wan.device || 'pon0';
+	let wvlan = parse_vlan_from_dev(wdev);
+	let wproto = (wan.proto == 'none') ? 'bridge' : (wan.proto || 'dhcp');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_proto', wproto);
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_vlan', wvlan);
+	let wmac = wan.macaddr || '';
+	if (wvlan != '') {
+		let wvd = c.get_all('network', 'isp_wan_vlan') || {};
+		if (wvd.macaddr) wmac = wvd.macaddr;
+		if (type(wvd.egress_qos_mapping) == 'array' && length(wvd.egress_qos_mapping)) {
+			let pm = match(wvd.egress_qos_mapping[0], /^0:([0-7])$/);
+			set_or_del(c, 'xc220_isp', dst_id, 'wan_vlan_pcp', pm ? pm[1] : '');
+		}
+	}
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_mac', wmac);
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_mtu', wan.mtu || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_pppoe_user', wan.username || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_pppoe_pass', wan.password || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_ipaddr', wan.ipaddr || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_netmask', wan.netmask || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_gateway', wan.gateway || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_dns', type(wan.dns) == 'array' ? join(' ', wan.dns) : (wan.dns || ''));
+	set_or_del(c, 'xc220_isp', dst_id, 'wan_ipv6', (wan6.disabled == '1') ? 'none' : 'dhcpv6');
+
+	let vvlan = parse_vlan_from_dev(voip.device || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_enabled', vcfg.enabled || '0');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_vlan', vvlan);
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_proto', voip.proto || 'dhcp');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_peerdns', voip.peerdns || '0');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_ipaddr', voip.ipaddr || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_netmask', voip.netmask || '');
+	let vroutes = [];
+	let vgw = '';
+	c.foreach('network', 'route', (rt) => {
+		if (rt.interface == 'voip' && rt.target) {
+			if (!vgw && rt.gateway) vgw = rt.gateway;
+			let entry = rt.target;
+			if (rt.netmask) {
+				let mo = split(rt.netmask, '.');
+				if (length(mo) == 4) {
+					let bits = 0;
+					for (let o in mo) {
+						let n = int(o);
+						for (let b = 7; b >= 0; b--)
+							if ((n >> b) & 1) bits++;
+					}
+					entry = `${rt.target}/${bits}`;
+				}
+			}
+			vroutes[length(vroutes)] = entry;
+		}
+	});
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_gateway', vgw);
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_routes', join(' ', vroutes));
+	if (vvlan != '') {
+		let vvd = c.get_all('network', 'isp_voip_vlan') || {};
+		set_or_del(c, 'xc220_isp', dst_id, 'voip_mac', vvd.macaddr || '');
+		if (type(vvd.egress_qos_mapping) == 'array' && length(vvd.egress_qos_mapping)) {
+			let pm = match(vvd.egress_qos_mapping[0], /^0:([0-7])$/);
+			set_or_del(c, 'xc220_isp', dst_id, 'voip_vlan_pcp', pm ? pm[1] : '');
+		}
+	}
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_sip_server', vcfg.server || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_sip_port', vcfg.port || '5060');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_outbound_proxy', vcfg.outbound_proxy || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_sip_user', vcfg.username || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_sip_auth_user', vcfg.auth_user || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_sip_pass', vcfg.password || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_display_name', vcfg.display_name || '');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_local_port', vcfg.local_port || '5060');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_rtp_port', vcfg.rtp_port || '10000');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_codec', vcfg.codec || 'pcma');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_dial_timeout', vcfg.dial_timeout || '4');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_reg_expires', vcfg.reg_expires || '180');
+	set_or_del(c, 'xc220_isp', dst_id, 'voip_keepalive', vcfg.keepalive_interval || '30');
+
+	c.commit('xc220_isp');
+	return { ok: true, captured: dst_id };
+}
+
+function cleanup_pon_vlans() {
+	let devs = list_dir('/sys/class/net');
+	for (let d in devs) {
+		if (match(d, /^pon0\.[0-9]+$/))
+			exec_capture(`ip link del ${d} 2>/dev/null`);
+	}
+}
+
+function isp_apply(id) {
+	if (!valid_isp_id(id))
+		return { ok: false, error: 'invalid profile id' };
+
+	let c = uci.cursor();
+	let p = c.get_all('xc220_isp', id);
+	if (!p || p['.type'] != 'profile')
+		return { ok: false, error: `profile '${id}' not found` };
+
+	let mode = lc(trim(`${p.xpon_mode || 'gpon'}`));
+	if (mode != 'gpon' && mode != 'epon' && mode != 'auto')
+		return { ok: false, error: `unsupported xpon_mode '${mode}'` };
+
+	let wan_proto = lc(trim(`${p.wan_proto || 'dhcp'}`));
+	if (wan_proto != 'pppoe' && wan_proto != 'dhcp' && wan_proto != 'static' && wan_proto != 'bridge')
+		return { ok: false, error: `unsupported wan_proto '${wan_proto}'` };
+
+	let wan_vlan = valid_vlan_id(p.wan_vlan);
+	let wan_pcp = valid_pcp(p.wan_vlan_pcp);
+	let wan_mac = valid_mac(p.wan_mac);
+	let voip_en = (p.voip_enabled == '1');
+	let voip_vlan = valid_vlan_id(p.voip_vlan);
+	let voip_pcp = valid_pcp(p.voip_vlan_pcp);
+	let voip_mac = valid_mac(p.voip_mac) || wan_mac;
+	let voip_proto = (lc(trim(`${p.voip_proto || 'dhcp'}`)) == 'static') ? 'static' : 'dhcp';
+
+	/* 1. Tear down stale VLAN subinterfaces if mode is changing so xpon set_mode never hits EBUSY */
+	let old_mode = lc(trim(`${c.get('xpon', 'main', 'mode') || ''}`));
+	if (old_mode != mode)
+		cleanup_pon_vlans();
+
+	/* 2. Apply Layer 1: xPON (/etc/config/xpon + xpon.agent apply) */
+	c.set('xpon', 'main', 'agent');
+	c.set('xpon', 'main', 'device', '0');
+	c.set('xpon', 'main', 'enabled', (p.xpon_enabled == '0') ? '0' : '1');
+	c.set('xpon', 'main', 'mode', mode);
+	c.set('xpon', 'main', 'permissive', (p.permissive == '0') ? '0' : '1');
+	c.set('xpon', 'main', 'fake_omci', (p.fake_omci == '1') ? '1' : '0');
+	c.set('xpon', 'main', 'dying_gasp', (p.dying_gasp == '0') ? '0' : '1');
+	for (let k in ISP_XPON_OPT_KEYS) {
+		let src_k = (k == 'password') ? 'gpon_password' : k;
+		let v = non_empty_str(p[src_k]);
+		if (k == 'olt_profile' && !v && mode != 'epon')
+			v = 'auto';
+		else if (k == 'olt_profile_force' && !v && mode != 'epon')
+			v = 'unspecified';
+		set_or_del(c, 'xpon', 'main', k, v);
+	}
+	c.commit('xpon');
+	let xpon_res = exec_json("ubus call xpon.agent apply '{}' 2>/dev/null");
+	if (!xpon_res)
+		xpon_res = { ok: false, error: 'xpon.agent apply failed or returned invalid json' };
+
+	/* 3. Apply Layer 2: Network (/etc/config/network) & Firewall (/etc/config/firewall) */
+	let old_net_routes = [];
+	c.foreach('network', 'route', (rt) => {
+		let rn = rt['.name'];
+		if (match(rn, /^isp_voip_route_/))
+			old_net_routes[length(old_net_routes)] = rn;
+	});
+	for (let rn in old_net_routes)
+		c.delete('network', rn);
+	for (let sname in [ 'isp_wan_vlan', 'isp_voip_vlan', 'voip' ]) {
+		if (c.get_all('network', sname))
+			c.delete('network', sname);
+	}
+
+	/* Preserve br-lan LAN ports unconditionally; strip any old pon0 / pon0.* bridge port */
+	let br_sec = null;
+	c.foreach('network', 'device', (d) => {
+		if (d.name == 'br-lan')
+			br_sec = d['.name'];
+	});
+	let br_ports = [];
+	if (br_sec) {
+		let cur_ports = c.get('network', br_sec, 'ports');
+		if (type(cur_ports) == 'array') {
+			for (let bp in cur_ports) {
+				if (!match(bp, /^pon0(\.[0-9]+)?$/))
+					br_ports[length(br_ports)] = bp;
+			}
+		} else if (cur_ports != null && cur_ports != '') {
+			for (let bp in split_tokens(cur_ports)) {
+				if (!match(bp, /^pon0(\.[0-9]+)?$/))
+					br_ports[length(br_ports)] = bp;
+			}
+		}
+	}
+
+	let wan_dev = 'pon0';
+	if (wan_vlan != null) {
+		wan_dev = `pon0.${wan_vlan}`;
+		c.set('network', 'isp_wan_vlan', 'device');
+		c.set('network', 'isp_wan_vlan', 'type', '8021q');
+		c.set('network', 'isp_wan_vlan', 'ifname', 'pon0');
+		c.set('network', 'isp_wan_vlan', 'vid', `${wan_vlan}`);
+		c.set('network', 'isp_wan_vlan', 'name', wan_dev);
+		if (wan_mac)
+			c.set('network', 'isp_wan_vlan', 'macaddr', wan_mac);
+		if (wan_pcp != null)
+			c.set('network', 'isp_wan_vlan', 'egress_qos_mapping', [ `0:${wan_pcp}` ]);
+	}
+
+	/* Rebuild network.wan cleanly */
+	if (c.get_all('network', 'wan'))
+		c.delete('network', 'wan');
+	c.set('network', 'wan', 'interface');
+	c.set('network', 'wan', 'device', wan_dev);
+	let wan_ipv6 = (lc(trim(`${p.wan_ipv6 || 'dhcpv6'}`)) == 'none') ? 'none' : 'dhcpv6';
+	let wan_mtu = non_empty_str(p.wan_mtu);
+
+	if (wan_proto == 'pppoe') {
+		c.set('network', 'wan', 'proto', 'pppoe');
+		if (p.wan_pppoe_user != null && `${p.wan_pppoe_user}` != '')
+			c.set('network', 'wan', 'username', `${p.wan_pppoe_user}`);
+		if (p.wan_pppoe_pass != null && `${p.wan_pppoe_pass}` != '')
+			c.set('network', 'wan', 'password', `${p.wan_pppoe_pass}`);
+		c.set('network', 'wan', 'mtu', wan_mtu || '1492');
+		c.set('network', 'wan', 'keepalive', '5 5');
+		c.set('network', 'wan', 'ipv6', wan_ipv6 == 'none' ? '0' : 'auto');
+		if (!wan_vlan && wan_mac)
+			c.set('network', 'wan', 'macaddr', wan_mac);
+	} else if (wan_proto == 'dhcp') {
+		c.set('network', 'wan', 'proto', 'dhcp');
+		if (wan_mtu)
+			c.set('network', 'wan', 'mtu', wan_mtu);
+		if (!wan_vlan && wan_mac)
+			c.set('network', 'wan', 'macaddr', wan_mac);
+	} else if (wan_proto == 'static') {
+		c.set('network', 'wan', 'proto', 'static');
+		if (non_empty_str(p.wan_ipaddr))
+			c.set('network', 'wan', 'ipaddr', trim(`${p.wan_ipaddr}`));
+		if (non_empty_str(p.wan_netmask))
+			c.set('network', 'wan', 'netmask', trim(`${p.wan_netmask}`));
+		if (non_empty_str(p.wan_gateway))
+			c.set('network', 'wan', 'gateway', trim(`${p.wan_gateway}`));
+		let dns_list = split_tokens(p.wan_dns);
+		if (length(dns_list))
+			c.set('network', 'wan', 'dns', dns_list);
+		if (wan_mtu)
+			c.set('network', 'wan', 'mtu', wan_mtu);
+		if (!wan_vlan && wan_mac)
+			c.set('network', 'wan', 'macaddr', wan_mac);
+	} else if (wan_proto == 'bridge') {
+		c.set('network', 'wan', 'proto', 'none');
+		br_ports[length(br_ports)] = wan_dev;
+	}
+	if (br_sec && length(br_ports))
+		c.set('network', br_sec, 'ports', br_ports);
+
+	/* Rebuild network.wan6 cleanly */
+	if (c.get_all('network', 'wan6'))
+		c.delete('network', 'wan6');
+	c.set('network', 'wan6', 'interface');
+	if (wan_proto == 'bridge' || wan_ipv6 == 'none') {
+		c.set('network', 'wan6', 'device', wan_dev);
+		c.set('network', 'wan6', 'proto', 'dhcpv6');
+		c.set('network', 'wan6', 'disabled', '1');
+	} else {
+		c.set('network', 'wan6', 'device', wan_proto == 'pppoe' ? '@wan' : wan_dev);
+		c.set('network', 'wan6', 'proto', 'dhcpv6');
+		c.set('network', 'wan6', 'reqaddress', 'try');
+		c.set('network', 'wan6', 'reqprefix', 'auto');
+		c.set('network', 'wan6', 'disabled', '0');
+	}
+
+	/* VoIP dedicated VLAN interface + routes + firewall zone */
+	let voip_dev = '';
+	let voip_routes_added = 0;
+	if (voip_en && voip_vlan != null) {
+		voip_dev = `pon0.${voip_vlan}`;
+		c.set('network', 'isp_voip_vlan', 'device');
+		c.set('network', 'isp_voip_vlan', 'type', '8021q');
+		c.set('network', 'isp_voip_vlan', 'ifname', 'pon0');
+		c.set('network', 'isp_voip_vlan', 'vid', `${voip_vlan}`);
+		c.set('network', 'isp_voip_vlan', 'name', voip_dev);
+		if (voip_mac)
+			c.set('network', 'isp_voip_vlan', 'macaddr', voip_mac);
+		if (voip_pcp != null)
+			c.set('network', 'isp_voip_vlan', 'egress_qos_mapping', [ `0:${voip_pcp}` ]);
+
+		c.set('network', 'voip', 'interface');
+		c.set('network', 'voip', 'device', voip_dev);
+		c.set('network', 'voip', 'defaultroute', '0');
+		c.set('network', 'voip', 'peerdns', (p.voip_peerdns == '1') ? '1' : '0');
+		if (voip_proto == 'static') {
+			c.set('network', 'voip', 'proto', 'static');
+			let vip = non_empty_str(p.voip_ipaddr);
+			if (vip) {
+				let cidr = parse_cidr(vip);
+				if (cidr && index(vip, '/') >= 0) {
+					c.set('network', 'voip', 'ipaddr', cidr.target);
+					c.set('network', 'voip', 'netmask', cidr.netmask);
+				} else {
+					c.set('network', 'voip', 'ipaddr', vip);
+					if (non_empty_str(p.voip_netmask))
+						c.set('network', 'voip', 'netmask', trim(`${p.voip_netmask}`));
+				}
+			}
+			let vgw = non_empty_str(p.voip_gateway);
+			if (vgw) {
+				let rlist = split_tokens(p.voip_routes);
+				let ridx = 1;
+				for (let tok in rlist) {
+					let rc = parse_cidr(tok);
+					if (!rc) continue;
+					let rname = `isp_voip_route_${ridx++}`;
+					c.set('network', rname, 'route');
+					c.set('network', rname, 'interface', 'voip');
+					c.set('network', rname, 'target', rc.target);
+					c.set('network', rname, 'netmask', rc.netmask);
+					c.set('network', rname, 'gateway', vgw);
+					voip_routes_added++;
+				}
+			}
+		} else {
+			c.set('network', 'voip', 'proto', 'dhcp');
+			c.set('network', 'voip', 'reqopts', '33 121 249');
+		}
+	}
+	c.commit('network');
+
+	/* Firewall4 VoIP zone & rules */
+	for (let fname in [ 'isp_voip_zone', 'isp_voip_sip', 'isp_voip_rtp', 'isp_voip_dhcp' ]) {
+		if (c.get_all('firewall', fname))
+			c.delete('firewall', fname);
+	}
+	let local_sip_port = int(p.voip_local_port || 5060);
+	let local_rtp_port = int(p.voip_rtp_port || 10000);
+	if (local_sip_port < 1 || local_sip_port > 65535) local_sip_port = 5060;
+	if (local_rtp_port < 1 || local_rtp_port > 65435) local_rtp_port = 10000;
+	if (voip_en && voip_vlan != null) {
+		c.set('firewall', 'isp_voip_zone', 'zone');
+		c.set('firewall', 'isp_voip_zone', 'name', 'voip');
+		c.set('firewall', 'isp_voip_zone', 'network', [ 'voip' ]);
+		c.set('firewall', 'isp_voip_zone', 'input', 'REJECT');
+		c.set('firewall', 'isp_voip_zone', 'output', 'ACCEPT');
+		c.set('firewall', 'isp_voip_zone', 'forward', 'DROP');
+		c.set('firewall', 'isp_voip_zone', 'masq', '1');
+
+		c.set('firewall', 'isp_voip_sip', 'rule');
+		c.set('firewall', 'isp_voip_sip', 'name', 'Allow-VoIP-SIP');
+		c.set('firewall', 'isp_voip_sip', 'src', 'voip');
+		c.set('firewall', 'isp_voip_sip', 'proto', 'udp');
+		c.set('firewall', 'isp_voip_sip', 'dest_port', `${local_sip_port}`);
+		c.set('firewall', 'isp_voip_sip', 'target', 'ACCEPT');
+		c.set('firewall', 'isp_voip_sip', 'family', 'ipv4');
+
+		c.set('firewall', 'isp_voip_rtp', 'rule');
+		c.set('firewall', 'isp_voip_rtp', 'name', 'Allow-VoIP-RTP');
+		c.set('firewall', 'isp_voip_rtp', 'src', 'voip');
+		c.set('firewall', 'isp_voip_rtp', 'proto', 'udp');
+		c.set('firewall', 'isp_voip_rtp', 'dest_port', `${local_rtp_port}-${local_rtp_port + 100}`);
+		c.set('firewall', 'isp_voip_rtp', 'target', 'ACCEPT');
+		c.set('firewall', 'isp_voip_rtp', 'family', 'ipv4');
+
+		if (voip_proto == 'dhcp') {
+			c.set('firewall', 'isp_voip_dhcp', 'rule');
+			c.set('firewall', 'isp_voip_dhcp', 'name', 'Allow-VoIP-DHCP');
+			c.set('firewall', 'isp_voip_dhcp', 'src', 'voip');
+			c.set('firewall', 'isp_voip_dhcp', 'proto', 'udp');
+			c.set('firewall', 'isp_voip_dhcp', 'dest_port', '68');
+			c.set('firewall', 'isp_voip_dhcp', 'target', 'ACCEPT');
+			c.set('firewall', 'isp_voip_dhcp', 'family', 'ipv4');
+		}
+	}
+	c.commit('firewall');
+
+	let net_reload = exec_capture('/etc/init.d/network reload 2>&1');
+	let fw_reload = exec_capture('/etc/init.d/firewall reload 2>&1');
+
+	/* 4. Apply Layer 3: VoIP / SIP (/etc/config/xc220_voip + xc220-sipd) */
+	c.set('xc220_voip', 'sip', 'sip');
+	c.set('xc220_voip', 'sip', 'enabled', voip_en ? '1' : '0');
+	set_or_del(c, 'xc220_voip', 'sip', 'server', p.voip_sip_server || '');
+	c.set('xc220_voip', 'sip', 'port', `${p.voip_sip_port || '5060'}`);
+	set_or_del(c, 'xc220_voip', 'sip', 'outbound_proxy', p.voip_outbound_proxy || '');
+	set_or_del(c, 'xc220_voip', 'sip', 'username', p.voip_sip_user || '');
+	set_or_del(c, 'xc220_voip', 'sip', 'auth_user', p.voip_sip_auth_user || '');
+	set_or_del(c, 'xc220_voip', 'sip', 'password', p.voip_sip_pass || '');
+	c.set('xc220_voip', 'sip', 'display_name', non_empty_str(p.voip_display_name) || 'XC220-FXS1');
+	c.set('xc220_voip', 'sip', 'local_port', `${local_sip_port}`);
+	c.set('xc220_voip', 'sip', 'rtp_port', `${local_rtp_port}`);
+	c.set('xc220_voip', 'sip', 'codec', (p.voip_codec == 'pcmu') ? 'pcmu' : 'pcma');
+	c.set('xc220_voip', 'sip', 'dial_timeout', `${p.voip_dial_timeout || '4'}`);
+	c.set('xc220_voip', 'sip', 'interface', (voip_en && voip_vlan != null) ? 'voip' : 'wan');
+	c.set('xc220_voip', 'sip', 'reg_expires', `${p.voip_reg_expires || '180'}`);
+	c.set('xc220_voip', 'sip', 'keepalive_interval', `${p.voip_keepalive || '30'}`);
+	c.commit('xc220_voip');
+
+	let sip_action = 'stopped';
+	let sip_server = non_empty_str(p.voip_sip_server);
+	let sip_user = non_empty_str(p.voip_sip_user);
+	if (voip_en && sip_server && sip_user) {
+		exec_capture('/etc/init.d/xc220-sipd restart 2>&1');
+		sip_action = 'restarted';
+	} else {
+		exec_capture('/etc/init.d/xc220-sipd stop 2>&1');
+	}
+
+	/* 5. Persist active profile */
+	c.set('xc220_isp', 'globals', 'globals');
+	c.set('xc220_isp', 'globals', 'active_profile', id);
+	c.commit('xc220_isp');
+
+	return {
+		ok: true,
+		applied_profile: id,
+		name: p.name || id,
+		xpon: {
+			mode: mode,
+			enabled: (p.xpon_enabled != '0'),
+			agent_result: xpon_res
+		},
+		network: {
+			wan_proto: wan_proto,
+			wan_device: wan_dev,
+			voip_device: voip_dev,
+			voip_routes: voip_routes_added,
+			network_reload_rc: net_reload.code,
+			firewall_reload_rc: fw_reload.code
+		},
+		voip: {
+			enabled: voip_en,
+			interface: (voip_en && voip_vlan != null) ? 'voip' : 'wan',
+			sipd: sip_action
+		}
+	};
+}
+
+function out_res(obj, as_json) {
+	if (as_json) {
+		printf('%J\n', obj);
+	} else {
+		printf('%s\n', sprintf('%.4J', obj));
+	}
+}
+
+let as_json = false;
+let args = [];
+for (let a in ARGV) {
+	if (a == '--json')
+		as_json = true;
+	else
+		args[length(args)] = a;
+}
+
+let cmd = args[0] || 'help';
+let sub = args[1];
+let val = args[2];
+
+switch (cmd) {
+case 'hw':
+	out_res(get_hw_info(), as_json);
+	break;
+case 'optics':
+	if (sub == 'mode' && (val == 'gpon' || val == 'epon')) {
+		let r = exec_capture(`/usr/sbin/xponctl set-mode ${val} 2>&1`);
+		out_res({ ok: r.code == 0, mode: val, output: r.out }, as_json);
+	} else {
+		out_res(get_optics_info(), as_json);
+	}
+	break;
+case 'bob': {
+	let subargs = slice(args, 1);
+	let qargs = join(' ', map(subargs, a => `'${replace(a, /'/g, "'\''")}'`));
+	let cmdline = as_json ? `/usr/sbin/xc220-bob --json ${qargs} 2>&1` : `/usr/sbin/xc220-bob ${qargs} 2>&1`;
+	if (length(subargs) == 0)
+		cmdline = as_json ? '/usr/sbin/xc220-bob --json diag 2>&1' : '/usr/sbin/xc220-bob diag 2>&1';
+	let r = exec_capture(cmdline);
+	if (as_json) {
+		let parsed = null;
+		try { parsed = json(r.out); } catch (e) {}
+		if (parsed)
+			out_res(parsed, true);
+		else
+			out_res({ ok: r.code == 0, output: r.out }, true);
+	} else {
+		printf('%s\n', r.out);
+	}
+	if (r.code != 0)
+		exit(1);
+	break;
+}
+case 'switch':
+	out_res(get_switch_info(), as_json);
+	break;
+case 'offload':
+	out_res(get_offload_info(), as_json);
+	break;
+case 'pon-filter':
+	if (sub == 'apply' || sub == 'clear' || sub == 'add' || sub == 'del') {
+		out_res(apply_pon_filter(sub, val), as_json);
+	} else {
+		out_res({ nft: exec_capture('nft list table bridge xc220_pon_filter 2>/dev/null').out }, as_json);
+	}
+	break;
+case 'qos':
+	if (sub == 'apply' || sub == 'clear') {
+		out_res(apply_qos(sub), as_json);
+	} else {
+		out_res({ tc: summarize_tc_qdisc(exec_capture('tc -s qdisc show 2>/dev/null').out) }, as_json);
+	}
+	break;
+case 'led':
+	if (sub == 'set' && val && args[3] != null) {
+		fs.writefile(`/sys/class/leds/${val}/brightness`, `${int(args[3])}\n`);
+		out_res({ ok: true, led: val, brightness: int(args[3]) }, as_json);
+	} else {
+		out_res(get_leds(), as_json);
+	}
+	break;
+case 'fxs':
+	if (sub == 'ring') {
+		let en = (val == 'off') ? 'off' : 'on 1000 4000';
+		let r = exec_capture(`/usr/sbin/xc220-fxs ring ${en} 2>&1`);
+		out_res({ ok: r.code == 0, action: en, output: r.out }, as_json);
+	} else {
+		out_res(get_fxs_info(), as_json);
+	}
+	break;
+case 'isp':
+	if (sub == 'list') {
+		out_res(isp_list(), as_json);
+	} else if (sub == 'status') {
+		out_res(isp_status(), as_json);
+	} else if (sub == 'show' && val) {
+		out_res(isp_show(val), as_json);
+	} else if (sub == 'apply' && val) {
+		let res = isp_apply(val);
+		out_res(res, as_json);
+		if (!res.ok) exit(1);
+	} else if (sub == 'clone' && val && args[3]) {
+		let res = isp_clone(val, args[3], args[4]);
+		out_res(res, as_json);
+		if (!res.ok) exit(1);
+	} else if (sub == 'capture' && val) {
+		let res = isp_capture(val, args[3]);
+		out_res(res, as_json);
+		if (!res.ok) exit(1);
+	} else if (sub == 'delete' && val) {
+		let res = isp_delete(val);
+		out_res(res, as_json);
+		if (!res.ok) exit(1);
+	} else {
+		printf('Usage: xc220ctl [--json] isp <list|status|show <id>|apply <id>|clone <src> <dst> [name]|capture <id> [name]|delete <id>>\n');
+		exit(1);
+	}
+	break;
+default:
+	printf('Usage: xc220ctl [--json] <hw|optics|bob|switch|offload|pon-filter|qos|led|fxs|isp> [args]\n');
+	exit(1);
+}

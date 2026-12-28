@@ -1,0 +1,48 @@
+{
+	"luci-app-xc220": {
+		"description": "Grant UCI and RPC access for XC220 hardware, VoIP, and Multi-ISP controls",
+		"read": {
+			"ubus": {
+				"xc220": [
+					"hw",
+					"optics",
+					"switch",
+					"offload",
+					"fxs",
+					"bob",
+					"bob_diag",
+					"isp_list",
+					"isp_status"
+				]
+			},
+			"uci": [
+				"xc220_hw",
+				"xc220_qos",
+				"xc220_voip",
+				"xc220_isp"
+			]
+		},
+		"write": {
+			"ubus": {
+				"xc220": [
+					"fxs_ring",
+					"pon_filter_apply",
+					"qos_apply",
+					"bob_tx_cal",
+					"bob_tx_rearm",
+					"bob_set",
+					"isp_apply",
+					"isp_clone",
+					"isp_capture",
+					"isp_delete"
+				]
+			},
+			"uci": [
+				"xc220_hw",
+				"xc220_qos",
+				"xc220_voip",
+				"xc220_isp"
+			]
+		}
+	}
+}

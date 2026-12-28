@@ -1,0 +1,78 @@
+#!/bin/sh /etc/rc.common
+
+START=96
+STOP=10
+
+set_irq_cpu() {
+	local pattern="$1"
+	local mask="$2"
+	local irq
+	irq=$(awk -v pat="$pattern" '$0 ~ pat { sub(":", "", $1); print $1; exit }' /proc/interrupts 2>/dev/null)
+	[ -n "$irq" ] && [ -w "/proc/irq/$irq/smp_affinity" ] || return 0
+	echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || true
+}
+
+start() {
+	config_load xc220_hw
+	local boost irq_bal hw_offload pkt_steer changed=0
+	config_get_bool boost soc cpu_boost 1
+	config_get_bool irq_bal soc irq_balance 1
+	config_get_bool hw_offload soc hw_flow_offload 1
+	config_get pkt_steer soc packet_steering '2'
+
+	# 1. Global CPU boost (EN7528HU 900 MHz -> 1000 MHz)
+	if [ -w /sys/devices/system/cpu/cpufreq/boost ]; then
+		if [ "$boost" -eq 1 ]; then
+			echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
+		else
+			echo 0 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
+		fi
+	fi
+
+	# 2. Distribute EN7528 hardware IRQs across all 4 MIPS 1004Kc VPEs
+	if [ "$irq_bal" -eq 1 ]; then
+		set_irq_cpu "airoha_eth-0\.0$" 1
+		set_irq_cpu "airoha_eth-0\.1$" 2
+		set_irq_cpu "airoha_eth-0\.2$" 4
+		set_irq_cpu "airoha_eth-0\.3$" 8
+		set_irq_cpu "airoha_eth-1\.0$" 1
+		set_irq_cpu "airoha_eth-1\.1$" 2
+		set_irq_cpu "airoha_eth-1\.2$" 4
+		set_irq_cpu "airoha_eth-1\.3$" 8
+		set_irq_cpu "mt7603e$" 2
+		set_irq_cpu "mt7615e$" 4
+		set_irq_cpu "1fb30000\.dma-controller$" 4
+		set_irq_cpu "1fb70000\.crypto$" 8
+		set_irq_cpu "1fbd0000\.pcm$" 8
+	fi
+
+	# 3. Ensure PPE HW flow offload & SMP packet steering match xc220_hw.soc
+	if [ "$hw_offload" -eq 1 ]; then
+		local fo foh
+		fo=$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)
+		foh=$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)
+		if [ "$fo" != "1" ] || [ "$foh" != "1" ]; then
+			uci set firewall.@defaults[0].flow_offloading='1'
+			uci set firewall.@defaults[0].flow_offloading_hw='1'
+			uci commit firewall
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		fi
+	fi
+
+	if [ "$pkt_steer" != "0" ]; then
+		local ps
+		ps=$(uci -q get network.globals.packet_steering || echo 0)
+		if [ "$ps" != "$pkt_steer" ]; then
+			uci set network.globals.packet_steering="$pkt_steer"
+			uci commit network
+			changed=1
+		fi
+		if [ -x /etc/init.d/packet_steering ]; then
+			/etc/init.d/packet_steering reload >/dev/null 2>&1 || true
+		fi
+	fi
+}
+
+reload() {
+	start
+}
