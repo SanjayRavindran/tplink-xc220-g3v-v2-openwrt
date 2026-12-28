@@ -43,6 +43,9 @@ econet_setup_macs()
 		wan_mac=$(get_mac_ascii "$conffile" internetmac)
 		label_mac=$wan_mac
 		;;
+	tplink,xc220-g3v)
+		label_mac="$(mtd_get_mac_binary misc 0xf100)"
+		;;
 	esac
 
 	[ -n "$lan_mac" ] && ucidef_set_interface_macaddr "lan" "$lan_mac"

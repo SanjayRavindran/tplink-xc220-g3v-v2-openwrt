@@ -46,6 +46,15 @@ define Device/FitVmlinux
   KERNEL_LOADADDR := 0x82000000
 endef
 
+define Device/FitVmlinuxLzma
+  KERNEL_NAME := vmlinux
+  KERNEL_LOADADDR := 0x82000000
+  KERNEL = kernel-bin | lzma | \
+    fit lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb
+  KERNEL_INITRAMFS = kernel-bin | lzma | \
+    fit lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb
+endef
+
 define Device/RouterBoot
   DEVICE_VENDOR := MikroTik
   BLOCKSIZE := 128k

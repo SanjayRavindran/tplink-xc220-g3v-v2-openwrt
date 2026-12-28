@@ -5,17 +5,12 @@
 #include "en7528.dtsi"
 
 / {
-	model = "TP-Link XC220-G3v";
+	model = "TP-Link XC220-G3v v2";
 	compatible = "tplink,xc220-g3v", "econet,en7528";
 
 	memory@0 {
 		device_type = "memory";
 		reg = <0x00000000 0x10000000>;
-	};
-
-	chosen {
-		rootdisk = <&firmware>;
-		bootargs = "console=ttyS0,115200 root=/dev/fit0 rootwait";
 	};
 
 	aliases {
@@ -93,7 +88,7 @@
 		};
 
 		// LOS
-		led@32 {
+		led_los: led@32 {
 			color = <LED_COLOR_ID_RED>;
 			function = LED_FUNCTION_XPON_LOS;
 			function-enumerator = <32>;
@@ -101,7 +96,7 @@
 		};
 
 		// xPON
-		led@34 {
+		led_pon: led@34 {
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_XPON;
 			function-enumerator = <34>;
@@ -133,19 +128,24 @@
 
 			partition@0 {
 				label = "u-boot";
-				reg = <0x000000 0x100000>;
+				reg = <0x000000 0x0f0000>;
 				read-only;
+			};
+
+			partition@f0000 {
+				label = "u-boot-env";
+				reg = <0x0f0000 0x010000>;
 			};
 
 			firmware: partition@100000 {
 				label = "firmware";
-				compatible = "denx,uimage";
 				reg = <0x100000 0xe40000>;
 			};
 
 			partition@f40000 {
 				label = "misc";
 				reg = <0x00f40000 0x000c0000>;
+				read-only;
 
 				nvmem-layout {
 					compatible = "fixed-layout";
@@ -159,7 +159,7 @@
 					};
 
 					en7571_bob: en7571_bob@c0000 {
-						reg = <0x10000 0xff>;
+						reg = <0x10000 0x100>;
 					};
 
 					eeprom2_4: eeprom@60000 {
@@ -270,6 +270,9 @@ Wireless CHIPS:
 
 	xpon-serial-from-mac;
 	omci-vendor-id = "TPLG";
+
+	leds = <&led_pon>, <&led_los>;
+	led-names = "pon", "los";
 
 	optical-frontends = <&en7571>;
 	optical-frontend-names = "pon";

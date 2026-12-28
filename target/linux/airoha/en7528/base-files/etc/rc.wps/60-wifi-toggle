@@ -1,0 +1,26 @@
+#!/bin/sh
+
+. /lib/functions.sh
+
+[ "$(board_name)" = "tplink,xc220-g3v" ] || exit 1
+[ "$ACTION" = "released" ] && [ "${SEEN:-0}" -ge 3 ] || exit 1
+
+rfkill_state=0
+
+wifi_rfkill_set() {
+	uci set "wireless.$1.disabled=$rfkill_state"
+}
+
+wifi_rfkill_check() {
+	local disabled
+	config_get disabled "$1" disabled
+	[ "$disabled" = "1" ] || rfkill_state=1
+}
+
+config_load wireless
+config_foreach wifi_rfkill_check wifi-device
+config_foreach wifi_rfkill_set wifi-device
+uci commit wireless
+wifi up
+
+exit 0
