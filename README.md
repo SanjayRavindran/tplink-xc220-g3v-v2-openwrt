@@ -6,6 +6,7 @@
 Complete **OpenWrt `main` snapshot (Linux `6.18`)** build for the **TP-Link XC220-G3v v2** (EcoNet `EN7528HU`, MIPS `1004Kc` 4-VPE, `256 MiB` DDR3, `16 MiB` `XM25QH128C` SPI NOR), rebased onto:
 - **`openwrt/openwrt` `main`** (`30e256f721`)
 - **`Sirherobrine23/openwrt` `airoha`** (`48356319ea`, all 92 commits rebased verbatim preserving every author)
+- **Zero external `sirherobrine23.com.br` build-time dependency:** uses only official mainline OpenWrt feeds and `openwrt/mt76` (`8ff5a5a13a`). `airoha-dramc` (`Sirherobrine23/mips_dramc@42060f85`) and `en75xx-voip` (`Sirherobrine23/airoha_voip@01cb43c`) are vendored in-tree under GPL-2.0-only with full upstream attribution, and ARM-only `arm-trusted-firmware-tools/host` is skipped on MIPS subtargets.
 - Companion repos:
   - **U-Boot `2026.07`:** [`tplink-xc220-g3v-v2-uboot`](https://github.com/SanjayRavindran/tplink-xc220-g3v-v2-uboot)
   - **Linux `6.18` kernel:** [`tplink-xc220-g3v-v2-kernel`](https://github.com/SanjayRavindran/tplink-xc220-g3v-v2-kernel)
