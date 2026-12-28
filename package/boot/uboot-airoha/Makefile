@@ -56,7 +56,7 @@ define U-Boot/an7581_rfb
   BUILD_SUBTARGET:=an7581
   BL2_IMAGE:=an7581-bl2.bin
   BL31_IMAGE:=an7581-bl31.bin
-  DEPENDS:=+trusted-firmware-a-an7581-bl31
+  DEPENDS:=+TARGET_airoha_an7581:trusted-firmware-a-an7581-bl31
 endef
 
 define U-Boot/an7583_nokia_xg-040g-mf
@@ -66,7 +66,7 @@ define U-Boot/an7583_nokia_xg-040g-mf
   BUILD_SUBTARGET:=an7583
   BL2_IMAGE:=an7583-bl2.bin
   BL31_IMAGE:=an7583-bl31.bin
-  DEPENDS:=+trusted-firmware-a-an7583-bl31
+  DEPENDS:=+TARGET_airoha_an7583:trusted-firmware-a-an7583-bl31
 endef
 
 define U-Boot/an7583_rfb
@@ -76,7 +76,7 @@ define U-Boot/an7583_rfb
   BUILD_SUBTARGET:=an7583
   BL2_IMAGE:=an7583-bl2.bin
   BL31_IMAGE:=an7583-bl31.bin
-  DEPENDS:=+trusted-firmware-a-an7583-bl31
+  DEPENDS:=+TARGET_airoha_an7583:trusted-firmware-a-an7583-bl31
 endef
 
 define U-Boot/en7523_rfb
@@ -86,7 +86,7 @@ define U-Boot/en7523_rfb
   BUILD_SUBTARGET:=en7523
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 
 UBOOT_TARGETS := \
@@ -107,7 +107,7 @@ define U-Boot/en7523_askey_rtf8225vw
   BUILD_SUBTARGET:=en7523
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 UBOOT_TARGETS += en7523_askey_rtf8225vw
 
@@ -119,7 +119,7 @@ define U-Boot/en7523_genexis_pixly_r1
   BUILD_SUBTARGET:=en7523
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 UBOOT_TARGETS += en7523_genexis_pixly_r1
 
@@ -131,7 +131,7 @@ define U-Boot/en7523_mitrastar_gpt-2742gx4x5v6
   BUILD_SUBTARGET:=en7523
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 UBOOT_TARGETS += en7523_mitrastar_gpt-2742gx4x5v6
 
@@ -143,7 +143,7 @@ define U-Boot/en7523_tplink_ex530v-v1
   BUILD_DEVICES:=tplink_ex530v-v1
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 UBOOT_TARGETS += en7523_tplink_ex530v-v1
 
@@ -155,7 +155,7 @@ define U-Boot/en7523_tplink_xx230v-v1
   BUILD_DEVICES:=tplink_xx230v-v1
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 UBOOT_TARGETS += en7523_tplink_xx230v-v1
 
@@ -167,7 +167,7 @@ define U-Boot/en7523_zyxel_px3321-t1
   BUILD_DEVICES:=zyxel_px3321-t1
   BL2_IMAGE:=en7523-bl2.bin
   BL31_IMAGE:=en7523-bl31.bin
-  DEPENDS:=+trusted-firmware-a-en7523-bl1 +trusted-firmware-a-en7523-bl2 +trusted-firmware-a-en7523-bl31
+  DEPENDS:=+TARGET_airoha_en7523:trusted-firmware-a-en7523-bl1 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl2 +TARGET_airoha_en7523:trusted-firmware-a-en7523-bl31
 endef
 UBOOT_TARGETS += en7523_zyxel_px3321-t1
 
