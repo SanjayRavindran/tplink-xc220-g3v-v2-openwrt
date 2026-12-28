@@ -247,8 +247,12 @@ static void test_loopd_probe(void)
 
 static void test_bob_stock_decode_and_endian(void)
 {
-	FILE *fp = fopen("/home/zero/xc220-tools-dev/tests/en7571-xc220-g3v-bob.bin", "rb");
-	assert(fp != NULL);
+	const char *bob_path = getenv("XC220_BOB_FIXTURE");
+	FILE *fp = fopen(bob_path ? bob_path : "tests/en7571-xc220-g3v-bob.bin", "rb");
+	if (!fp) {
+		printf("SKIP: xc220 BoB fixture not supplied (set XC220_BOB_FIXTURE)\n");
+		return;
+	}
 	uint8_t stock[BOB_MAX_SIZE];
 	size_t slen = fread(stock, 1, sizeof(stock), fp);
 	fclose(fp);
@@ -331,8 +335,12 @@ static void test_bob_patch_misc_bounds(void)
 	misc[OFF_MT7592] = 0x92; misc[OFF_MT7592 + 1] = 0x75;
 	misc[OFF_MT7663] = 0x63; misc[OFF_MT7663 + 1] = 0x76;
 
-	FILE *fp = fopen("/home/zero/xc220-tools-dev/tests/en7571-xc220-g3v-bob.bin", "rb");
-	assert(fp != NULL);
+	const char *bob_path = getenv("XC220_BOB_FIXTURE");
+	FILE *fp = fopen(bob_path ? bob_path : "tests/en7571-xc220-g3v-bob.bin", "rb");
+	if (!fp) {
+		printf("SKIP: xc220 BoB fixture not supplied (set XC220_BOB_FIXTURE)\n");
+		return;
+	}
 	uint8_t stock[BOB_MAX_SIZE];
 	size_t slen = fread(stock, 1, sizeof(stock), fp);
 	fclose(fp);
