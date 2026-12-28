@@ -11,7 +11,7 @@ case "$board" in
 tplink,xc220-g3v)
 	local env_dev
 	env_dev=$(find_mtd_chardev u-boot-env)
-	[ -n "$env_dev" ] && ubootenv_add_uci_config "$env_dev" "0x0" "0x10000" "0x10000"
+	[ -n "$env_dev" ] && ubootenv_add_uci_config "$env_dev" "0x0" "0x1000" "0x10000" "1"
 	;;
 esac
 

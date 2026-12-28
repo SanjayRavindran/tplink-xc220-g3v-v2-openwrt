@@ -36,14 +36,13 @@ define Device/tplink_xc220-g3v
   IMAGE_SIZE := 14592k
   IMAGE/sysupgrade.bin := append-kernel | pad-to 128k | append-rootfs | \
     pad-rootfs | append-metadata | check-size
-  DEVICE_PACKAGES += uboot-envtools kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
+  DEVICE_PACKAGES += kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
                      kmod-en75xx-lec kmod-en75xx-pcm \
                      kmod-en75xx-slic-serial kmod-en75xx-slic-si3219x \
                      en75xx-proslic-firmware \
                      kmod-sched-core kmod-sched-ets tc-tiny \
                      kmod-nft-bridge kmod-crypto-user \
                      xpon-agent luci-app-xpon \
-                     luci-app-airoha-ppe \
                      xc220-tools luci-app-xc220
 endef
 TARGET_DEVICES += tplink_xc220-g3v

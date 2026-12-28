@@ -1,3 +1,15 @@
 #!/bin/sh
-/etc/init.d/bootcount enable
+. /lib/functions.sh
+case "$(board_name)" in
+tplink,xc220-g3v)
+	[ -x /etc/init.d/bootcount ] && /etc/init.d/bootcount enable
+	if [ -f /etc/config/ubootenv ] && grep -q "envsize '0x10000'" /etc/config/ubootenv; then
+		sed -i "s/envsize '0x10000'/envsize '0x1000'/g" /etc/config/ubootenv
+		rm -f /etc/fw_env.config
+		. /lib/uboot-envtools.sh
+		config_load ubootenv
+		config_foreach ubootenv_add_app_config ubootenv
+	fi
+	;;
+esac
 exit 0
